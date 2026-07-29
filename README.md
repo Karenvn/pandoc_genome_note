@@ -28,6 +28,10 @@ bin/gn-docx-sub ilActPoly1.md
 
 # JATS XML for Wellcome Open Research
 bin/gn-jats ilActPoly1.md
+
+# Re-run the importer-profile preflight, optionally against the final ZIP
+bin/gn-jats-validate ilActPoly1.xml
+bin/gn-jats-validate ilActPoly1.xml Species_name.zip --json-out preflight.json
 ```
 
 ## Filter order
@@ -40,7 +44,22 @@ Filter order matters and must not be changed.
 3. `fix-figtbl-xref.py` — converts figure/table elements to raw JATS blocks
 4. `--citeproc` — processes citations using BibTeX input and CSL
 5. JATS writer using Pandoc and an XML template
-6. `postprocess-jats.py` — sorts references, adds punctuation, restores italics
+6. `postprocess-jats.py` — sorts and styles references, limits displayed author
+   lists to three plus `<etal/>`, structures figure captions, normalizes unsafe
+   spacing, and applies the automated-review exception
+7. `gn-jats-validate` — enforces the versioned Wellcome Genome Notes importer
+   profile; `gn-jats` stops with a non-zero status if this preflight fails
+
+The current publisher-specific contract is
+`profiles/wellcome-genome-notes/1.1.0.json`. Its provenance and human-readable
+rule register are in `profiles/wellcome-genome-notes/RULES.md`. This profile is
+an additional check and does not replace ordinary JATS DTD validation.
+
+Run the profile and post-processor regression suite with:
+
+```bash
+python3 -m unittest discover -v
+```
 
 **DOCX submission pipeline:**
 1. `inject_frontmatter.lua` — injects styled author/affiliation/grant block
@@ -55,7 +74,10 @@ Filter order matters and must not be changed.
 ## Repository layout
 
 ```
-bin/          wrapper scripts (gn-pdf, gn-docx-review, gn-docx-sub, gn-jats)
+bin/          wrapper scripts (including gn-jats and gn-jats-validate)
 filters/      Lua and Python Pandoc filters
+profiles/     versioned journal/importer contracts and rule provenance
 templates/    LaTeX template, JATS-XML template, DOCX reference doc, CSL, fonts
+tests/        regression fixtures for publisher-specific rules
+validators/   executable profile-aware preflight checks
 ```

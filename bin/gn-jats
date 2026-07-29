@@ -26,6 +26,7 @@ esac
 (
   cd "$input_dir"
   pandoc "$input_file" \
+    --wrap=none \
     --lua-filter "$FILTERS/normalize_pandoc_inputs.lua" \
     --filter pandoc-crossref \
     --filter "$FILTERS/fix-figtbl-xref.py" \
@@ -35,3 +36,5 @@ esac
     --template "$TEMPLATES/tol_jats_publishing.xml" \
     | "$FILTERS/postprocess-jats.py"
 ) > "$output_abs"
+
+"$SCRIPT_DIR/gn-jats-validate" "$output_abs"

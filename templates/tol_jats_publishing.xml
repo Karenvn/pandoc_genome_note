@@ -178,7 +178,7 @@ $body$
 		  <body>
 			<p>Automated benchmarking refers to genome completeness metrics supplied by the Tree of Life programme at the Wellcome Sanger Institute,
 			  which includes genome contiguity, base accuracy, functional completeness (including BUSCO scoring) and chromosome status.
-			  All automated benchmarking data are provided in <xref ref-type="table" rid="T4">Table 4</xref>
+			  All automated benchmarking data are provided in Table 4
 			</p>
 		  </body>
 		</sub-article>

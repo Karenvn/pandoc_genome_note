@@ -27,6 +27,7 @@ esac
   pandoc "$input_file" \
     --to pdf \
     --template "$TEMPLATES/tol-eisvogel.latex" \
+    --lua-filter "$REPO_ROOT/filters/set_table_widths_pdf.lua" \
     --filter pandoc-crossref \
     --csl="$TEMPLATES/tol_custom-author-date.csl" \
     --citeproc \

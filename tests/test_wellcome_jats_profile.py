@@ -1,0 +1,239 @@
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+VALIDATOR_PATH = REPO_ROOT / "validators" / "wellcome_jats.py"
+LEGACY_PROFILE_PATH = REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.0.0.json"
+PROFILE_PATH = REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.1.0.json"
+FIXTURE_PATH = (
+    REPO_ROOT
+    / "tests"
+    / "fixtures"
+    / "wellcome-genome-notes"
+    / "minimal-valid.xml"
+)
+
+spec = importlib.util.spec_from_file_location("wellcome_jats", VALIDATOR_PATH)
+assert spec and spec.loader
+validator = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = validator
+spec.loader.exec_module(validator)
+
+
+class ProfileValidationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.profile = json.loads(PROFILE_PATH.read_text(encoding="utf-8"))
+        cls.legacy_profile = json.loads(LEGACY_PROFILE_PATH.read_text(encoding="utf-8"))
+        cls.valid_xml = FIXTURE_PATH.read_text(encoding="utf-8")
+
+    def findings_for(self, xml_text: str, profile=None):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "test.xml"
+            path.write_text(xml_text, encoding="utf-8")
+            return validator.check_xml_rules(path, profile or self.profile)[2]
+
+    def error_codes(self, xml_text: str, profile=None) -> set[str]:
+        return {
+            finding.code
+            for finding in self.findings_for(xml_text, profile)
+            if finding.severity == "ERROR"
+        }
+
+    def test_known_good_fixture_passes(self) -> None:
+        self.assertEqual(self.error_codes(self.valid_xml), set())
+
+    def test_article_type_is_exact(self) -> None:
+        broken = self.valid_xml.replace('article-type="other"', 'article-type="data-article"', 1)
+        self.assertIn("profile-article-type", self.error_codes(broken))
+
+    def test_category_capitalisation_is_exact(self) -> None:
+        broken = self.valid_xml.replace("Biological sciences", "Biological Sciences", 1)
+        self.assertIn("profile-article-categories", self.error_codes(broken))
+
+    def test_collective_author_line_break_is_rejected(self) -> None:
+        broken = self.valid_xml.replace(
+            "Example Collective Author", "Example Collective\nAuthor", 1
+        )
+        self.assertIn("profile-author-line-break", self.error_codes(broken))
+
+    def test_new_credit_vocab_markup_is_rejected(self) -> None:
+        broken = self.valid_xml.replace(
+            '<role content-type="http://credit.niso.org/">Investigation</role>',
+            '<role vocab="credit">Investigation</role>',
+            1,
+        )
+        self.assertIn("profile-credit-markup", self.error_codes(broken))
+
+    def test_main_body_wrapper_is_rejected(self) -> None:
+        broken = self.valid_xml.replace(
+            "<body>\n    <sec id=\"species-taxonomy\">",
+            '<body>\n    <sec id="main-body"><title>Main body</title></sec>\n    <sec id="species-taxonomy">',
+            1,
+        )
+        self.assertIn("profile-main-body-wrapper", self.error_codes(broken))
+
+    def test_third_level_section_is_rejected(self) -> None:
+        broken = self.valid_xml.replace(
+            "<p>Example.</p></sec></sec>",
+            '<sec id="third"><title>Third level</title><p>Example.</p></sec></sec></sec>',
+            1,
+        )
+        self.assertIn("profile-section-depth", self.error_codes(broken))
+
+    def test_reference_identifier_order_is_exact(self) -> None:
+        broken = self.valid_xml.replace(
+            '<pub-id pub-id-type="pmid">12345</pub-id> <pub-id pub-id-type="doi">10.1234/example</pub-id>',
+            '<pub-id pub-id-type="doi">10.1234/example</pub-id> <pub-id pub-id-type="pmid">12345</pub-id>',
+            1,
+        )
+        self.assertIn("profile-pub-id-order", self.error_codes(broken))
+
+    def test_reference_author_display_is_limited_to_three_entries(self) -> None:
+        original = (
+            "<person-group person-group-type=\"author\">"
+            "<name><surname>Example</surname><given-names>A</given-names></name>"
+            "</person-group>"
+        )
+        four_authors = (
+            "<person-group person-group-type=\"author\">"
+            "<name><surname>Example</surname><given-names>A</given-names></name>"
+            "<name><surname>Second</surname><given-names>B</given-names></name>"
+            "<collab>Third Consortium</collab>"
+            "<name><surname>Fourth</surname><given-names>D</given-names></name>"
+            "</person-group>"
+        )
+        broken = self.valid_xml.replace(original, four_authors, 1)
+        self.assertIn("profile-reference-author-count", self.error_codes(broken))
+
+    def test_reference_etal_must_be_terminal(self) -> None:
+        original = (
+            "<person-group person-group-type=\"author\">"
+            "<name><surname>Example</surname><given-names>A</given-names></name>"
+            "</person-group>"
+        )
+        misplaced = (
+            "<person-group person-group-type=\"author\"><etal/>"
+            "<name><surname>Example</surname><given-names>A</given-names></name>"
+            "</person-group>"
+        )
+        broken = self.valid_xml.replace(original, misplaced, 1)
+        self.assertIn("profile-reference-etal", self.error_codes(broken))
+
+    def test_reference_etal_requires_three_retained_entries(self) -> None:
+        original = (
+            "<person-group person-group-type=\"author\">"
+            "<name><surname>Example</surname><given-names>A</given-names></name>"
+            "</person-group>"
+        )
+        two_plus_etal = (
+            "<person-group person-group-type=\"author\">"
+            "<name><surname>Example</surname><given-names>A</given-names></name>"
+            "<collab>Second Consortium</collab><etal/></person-group>"
+        )
+        broken = self.valid_xml.replace(original, two_plus_etal, 1)
+        self.assertIn("profile-reference-etal", self.error_codes(broken))
+
+    def test_three_reference_authors_are_valid_with_or_without_etal(self) -> None:
+        original = (
+            "<person-group person-group-type=\"author\">"
+            "<name><surname>Example</surname><given-names>A</given-names></name>"
+            "</person-group>"
+        )
+        entries = (
+            "<name><surname>Example</surname><given-names>A</given-names></name>"
+            "<name><surname>Second</surname><given-names>B</given-names></name>"
+            "<collab>Third Consortium</collab>"
+        )
+        without_etal = self.valid_xml.replace(
+            original,
+            f'<person-group person-group-type="author">{entries}</person-group>',
+            1,
+        )
+        with_etal = self.valid_xml.replace(
+            original,
+            f'<person-group person-group-type="author">{entries}<etal/></person-group>',
+            1,
+        )
+        self.assertNotIn("profile-reference-etal", self.error_codes(without_etal))
+        self.assertNotIn("profile-reference-etal", self.error_codes(with_etal))
+
+    def test_editor_group_is_not_subject_to_author_limit(self) -> None:
+        insertion = (
+            '<person-group person-group-type="editor">'
+            "<name><surname>One</surname></name><name><surname>Two</surname></name>"
+            "<name><surname>Three</surname></name><name><surname>Four</surname></name>"
+            "</person-group>"
+        )
+        changed = self.valid_xml.replace("<article-title>Example article</article-title>", insertion + "<article-title>Example article</article-title>", 1)
+        self.assertNotIn("profile-reference-author-count", self.error_codes(changed))
+
+    def test_figure_caption_title_must_not_contain_bold(self) -> None:
+        broken = self.valid_xml.replace(
+            "<title>Example figure.</title>",
+            "<title><bold>Example figure.</bold></title>",
+            1,
+        )
+        self.assertIn("profile-figure-caption-bold", self.error_codes(broken))
+
+    def test_figure_explanatory_prose_must_not_remain_in_title(self) -> None:
+        broken = self.valid_xml.replace(
+            "<title>Example figure.</title>",
+            "<title>Example figure. Explanatory text.</title>",
+            1,
+        )
+        self.assertIn("profile-figure-caption-prose", self.error_codes(broken))
+
+    def test_automated_review_table_4_must_be_plain_text(self) -> None:
+        broken = self.valid_xml.replace(
+            "provided in Table 4.",
+            'provided in <xref rid="T4" ref-type="table">Table 4</xref>.',
+            1,
+        )
+        codes = self.error_codes(broken)
+        self.assertIn("profile-automated-review-table-xref", codes)
+        self.assertIn("profile-automated-review-table-text", codes)
+
+    def test_renderer_unsafe_spacing_characters_are_rejected(self) -> None:
+        literal = self.valid_xml.replace("Example.", "1\u202f000.", 1)
+        entity = self.valid_xml.replace("Example.", "1&#160;000.", 1)
+        self.assertIn(
+            "profile-renderer-unsafe-character", self.error_codes(literal)
+        )
+        self.assertIn(
+            "profile-renderer-unsafe-character", self.error_codes(entity)
+        )
+
+    def test_new_rules_are_gated_off_for_historical_profile(self) -> None:
+        broken = self.valid_xml.replace(
+            "<title>Example figure.</title>",
+            "<title><bold>Example figure. More text.</bold></title>",
+            1,
+        ).replace(
+            "provided in Table 4.",
+            'provided in <xref rid="T4" ref-type="table">Table 4</xref>.',
+            1,
+        ).replace("Example.</p>", "1\u202f000.</p>", 1)
+        self.assertNotIn(
+            "profile-figure-caption-bold",
+            self.error_codes(broken, self.legacy_profile),
+        )
+        self.assertNotIn(
+            "profile-automated-review-table-xref",
+            self.error_codes(broken, self.legacy_profile),
+        )
+        self.assertNotIn(
+            "profile-renderer-unsafe-character",
+            self.error_codes(broken, self.legacy_profile),
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

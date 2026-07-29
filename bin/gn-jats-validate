@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Validate the Wellcome Open Research Genome Notes importer profile.
+# Usage: gn-jats-validate ARTICLE.xml [PACKAGE.zip] [--bib REFERENCES.bib]
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(dirname "$SCRIPT_DIR")"
+PROFILE="$REPO_ROOT/profiles/wellcome-genome-notes/1.1.0.json"
+
+exec python3 "$REPO_ROOT/validators/wellcome_jats.py" --profile "$PROFILE" "$@"

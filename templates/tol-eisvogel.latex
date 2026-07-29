@@ -85,10 +85,13 @@ $else$
 $endif$
 \usepackage{amsmath,amssymb}
 
-%$if(titlepage-logo)$
-%\usepackage[export]{adjustbox}
-%\usepackage{graphicx}
-%$endif$
+$if(titlepage-logo)$
+\usepackage[export]{adjustbox}
+\usepackage{graphicx}
+$endif$
+$if(heading-logo)$
+\usepackage{graphicx}
+$endif$
 
 % add backlinks to footnote references, cf. https://tex.stackexchange.com/questions/302266/make-footnote-clickable-both-ways
 $if(footnotes-disable-backlinks)$
@@ -1002,7 +1005,22 @@ $endif$
 
 $if(title)$
 % Manually typeset title; default \maketitle disabled
+$if(heading-logo)$
+\begingroup
+\newlength{\headinglogowidth}
+\newlength{\headinglogogap}
+\setlength{\headinglogowidth}{$if(heading-logo-width)$$heading-logo-width$$else$8mm$endif$}
+\setlength{\headinglogogap}{$if(heading-logo-gap)$$heading-logo-gap$$else$0.45em$endif$}
+\noindent
+\hangindent=\dimexpr\headinglogowidth+\headinglogogap\relax
+\hangafter=1
+\makebox[\headinglogowidth][l]{\raisebox{-0.16\height}{\includegraphics[width=\headinglogowidth]{$heading-logo$}}}%
+\hspace{\headinglogogap}%
 {\Large\bfseries \nohyphens{$title$}\par}
+\endgroup
+$else$
+{\Large\bfseries \nohyphens{$title$}\par}
+$endif$
 $endif$
 
 

@@ -36,6 +36,166 @@ def merge_author_year_xrefs(txt: str) -> str:
     return pattern.sub(repl, txt)
 
 
+def normalize_renderer_unsafe_spaces(xml_text: str) -> str:
+    """Replace spacing characters that the journal renderer displays as '#'.
+
+    The publisher template uses comma-separated thousands.  Convert non-breaking
+    thousands separators to commas, then make any remaining non-breaking spaces
+    ordinary spaces (for example, the space between a value and its unit).
+    """
+    # Decode numeric spellings first so literal and character-reference input
+    # follow the same grouping logic.  Pandoc normally emits literal Unicode,
+    # while older hand-edited XML may contain numeric references.
+    xml_text = re.sub(r"&#0*160;|&#[xX]0*[aA]0;|&nbsp;", "\u00a0", xml_text)
+    xml_text = re.sub(r"&#0*8239;|&#[xX]0*202[fF];", "\u202f", xml_text)
+    thousands_separator = re.compile(r"(?<=\d)[\u00a0\u202f](?=\d{3}(?:\D|$))")
+    xml_text = thousands_separator.sub(",", xml_text)
+    return xml_text.replace("\u00a0", " ").replace("\u202f", " ")
+
+
+def _strip_outer_bold(markup: str) -> str:
+    """Remove a redundant <bold> wrapper around an entire caption title."""
+    match = re.fullmatch(
+        r"\s*<bold>(.*?)</bold>\s*([.!?:]?)\s*", markup, flags=re.S | re.I
+    )
+    if not match:
+        return markup.strip()
+    return f"{match.group(1).strip()}{match.group(2)}"
+
+
+def _first_caption_sentence_end(markup: str) -> int | None:
+    """Return the raw-markup offset after the first safe sentence boundary.
+
+    Boundaries inside inline JATS elements are ignored, which avoids splitting
+    abbreviated scientific names such as ``<italic>D. ancilla</italic>`` and
+    guarantees that the two resulting fragments retain balanced inline markup.
+    """
+    inline_stack: list[str] = []
+    tag_pattern = re.compile(r"<\s*(/?)\s*([A-Za-z][\w.-]*)\b[^>]*>")
+    abbreviations = re.compile(
+        r"(?:\b(?:e\.g|i\.e|etc|vs|cf|fig|figs|table|dr|mr|mrs|ms|prof|al)|"
+        r"\b[A-Z])\.$",
+        flags=re.I,
+    )
+    index = 0
+    while index < len(markup):
+        if markup[index] == "<":
+            tag = tag_pattern.match(markup, index)
+            if tag:
+                closing, name = tag.group(1), tag.group(2).lower()
+                self_closing = tag.group(0).rstrip().endswith("/>")
+                if closing:
+                    if inline_stack and inline_stack[-1] == name:
+                        inline_stack.pop()
+                elif not self_closing:
+                    inline_stack.append(name)
+                index = tag.end()
+                continue
+        if markup[index] in ".!?" and not inline_stack:
+            tail = markup[index + 1 :]
+            next_text = re.match(
+                r"\s+(?:<[^>]+>\s*)*([A-Z0-9])", tail, flags=re.S
+            )
+            if next_text:
+                plain_prefix = re.sub(r"<[^>]+>", "", markup[: index + 1]).rstrip()
+                if markup[index] != "." or not abbreviations.search(plain_prefix):
+                    return index + 1
+        index += 1
+    return None
+
+
+def normalize_figure_captions(xml_text: str) -> str:
+    """Split figure captions into the journal's title/paragraph structure."""
+
+    def normalize_caption(match: re.Match) -> str:
+        opening, title_markup, following, closing = match.groups()
+        title_markup = title_markup.strip()
+
+        # A title followed by paragraph content is already structurally split.
+        # Only remove a redundant bold wrapper because the platform styles the
+        # title automatically.
+        if re.search(r"<p\b", following, flags=re.I):
+            title_markup = _strip_outer_bold(title_markup)
+            return f"{opening}<title>{title_markup}</title>{following}{closing}"
+
+        # Genome-note Markdown commonly marks the intended caption title in
+        # bold, with the explanatory prose following the closing bold tag.
+        bold_prefix = re.fullmatch(
+            r"\s*<bold>(.*?)</bold>(.*)", title_markup, flags=re.S | re.I
+        )
+        if bold_prefix:
+            heading = bold_prefix.group(1).strip()
+            remainder = bold_prefix.group(2).strip()
+            if remainder.startswith("."):
+                if not heading.endswith("."):
+                    heading += "."
+                remainder = remainder[1:].lstrip()
+            if remainder:
+                return (
+                    f"{opening}<title>{heading}</title>"
+                    f"<p>{remainder}</p>{closing}"
+                )
+            return f"{opening}<title>{heading}</title>{closing}"
+
+        # Older notes do not consistently bold the intended title.  Split at
+        # the first safe sentence boundary, preserving inline XML markup.
+        sentence_end = _first_caption_sentence_end(title_markup)
+        if sentence_end is not None:
+            heading = title_markup[:sentence_end].strip()
+            remainder = title_markup[sentence_end:].strip()
+            if remainder:
+                return (
+                    f"{opening}<title>{heading}</title>"
+                    f"<p>{remainder}</p>{closing}"
+                )
+
+        return f"{opening}<title>{_strip_outer_bold(title_markup)}</title>{closing}"
+
+    def normalize_figure(match: re.Match) -> str:
+        figure = match.group(0)
+        return re.sub(
+            r"(<caption>)\s*<title>(.*?)</title>(.*?)\s*(</caption>)",
+            normalize_caption,
+            figure,
+            count=1,
+            flags=re.S | re.I,
+        )
+
+    return re.sub(
+        r"<fig\b[^>]*>.*?</fig>",
+        normalize_figure,
+        xml_text,
+        flags=re.S | re.I,
+    )
+
+
+def normalize_automated_review_table_reference(xml_text: str) -> str:
+    """Render the automated review's Table 4 mention as plain text.
+
+    The publisher reported that this jump link interferes with importing the
+    automated report.  Scope the change to the ``id=auto`` reviewer sub-article
+    so ordinary article-body table cross-references remain active.
+    """
+
+    def normalize_review(match: re.Match) -> str:
+        review = match.group(0)
+        return re.sub(
+            r'<xref\b(?=[^>]*\bref-type\s*=\s*["\']table["\'])'
+            r'(?=[^>]*\brid\s*=\s*["\']T4["\'])[^>]*>\s*Table\s+4\s*</xref>',
+            'Table 4',
+            review,
+            flags=re.S | re.I,
+        )
+
+    return re.sub(
+        r'<sub-article\b(?=[^>]*\barticle-type\s*=\s*["\']reviewer-report["\'])'
+        r'(?=[^>]*\bid\s*=\s*["\']auto["\'])[^>]*>.*?</sub-article>',
+        normalize_review,
+        xml_text,
+        flags=re.S | re.I,
+    )
+
+
 # Mapping of original ref-id to new ref-id
 mapping = {}
 
@@ -93,6 +253,8 @@ def normalize_credit_roles(xml_text: str) -> str:
 
 
 txt = normalize_credit_roles(txt)
+txt = normalize_renderer_unsafe_spaces(txt)
+txt = normalize_automated_review_table_reference(txt)
 
 #1)-----Patching the tables-----------
 
@@ -174,8 +336,14 @@ def extract_first_author_surname(ref_block):
     if match:
         surname = match.group(1)
     else:
-        # Fallback: try string-name (for corporate authors)
-        match = re.search(r'<string-name>([^<]+)</string-name>', ref_block, re.S)
+        # Fallback: support corporate authors both before normalization
+        # (<string-name>) and after normalization (<collab>).  Recognizing both
+        # forms keeps alphabetical sorting stable on repeated processing.
+        match = re.search(
+            r'<(?:string-name|collab)>([^<]+)</(?:string-name|collab)>',
+            ref_block,
+            re.S,
+        )
         if match:
             surname = match.group(1)
         else:
@@ -290,6 +458,71 @@ def normalize_reference_edition(text: str) -> str:
     return f'{clean} ed.'
 
 
+def truncate_reference_author_groups(ref_block: str, maximum_authors: int = 3) -> str:
+    """Keep at most three reference authors and add one terminal <etal/>.
+
+    Pandoc's structured JATS citation writer emits every BibTeX author even
+    when the CSL display style is configured for three authors plus et al.
+    Apply that journal display rule only to author person-groups; editor groups
+    and the complete source bibliography remain untouched.
+    """
+    group_pattern = re.compile(
+        r'(<person-group\b(?=[^>]*\bperson-group-type\s*=\s*["\']author["\'])[^>]*>)'
+        r'(.*?)'
+        r'(</person-group>)',
+        flags=re.S | re.I,
+    )
+    contributor_pattern = re.compile(
+        r'<(?P<tag>name|collab)(?=[\s>/])[^>]*>.*?</(?P=tag)>|'
+        r'<etal(?=[\s>/])[^>]*/\s*>',
+        flags=re.S | re.I,
+    )
+
+    def normalize_group(match: re.Match) -> str:
+        opening, inner, closing = match.groups()
+        tokens = list(contributor_pattern.finditer(inner))
+        contributors = [
+            token.group(0).strip()
+            for token in tokens
+            if not re.match(r'<etal\b', token.group(0), flags=re.I)
+        ]
+        has_etal = any(
+            re.match(r'<etal\b', token.group(0), flags=re.I) for token in tokens
+        )
+        needs_etal = len(contributors) > maximum_authors or has_etal
+        if not needs_etal:
+            return match.group(0)
+
+        # Do not silently discard an unexpected direct child or prose between
+        # contributors.  Known Pandoc output contains only whitespace here;
+        # leaving unfamiliar markup unchanged lets the profile validator stop
+        # the build visibly instead of losing citation data.
+        spans = []
+        previous_end = 0
+        for token in tokens:
+            spans.append(inner[previous_end : token.start()])
+            previous_end = token.end()
+        spans.append(inner[previous_end:])
+        if any(re.sub(r'[\s,;]*', '', span) for span in spans):
+            return match.group(0)
+
+        kept = contributors[:maximum_authors]
+        if not kept:
+            return match.group(0)
+        kept.append('<etal/>')
+
+        first_token = tokens[0]
+        last_token = tokens[-1]
+        leading = inner[: first_token.start()]
+        trailing = inner[last_token.end() :]
+        indent_match = re.search(r'\n([ \t]*)$', leading)
+        separator = f"\n{indent_match.group(1)}" if indent_match else ""
+        normalized_inner = leading + separator.join(kept) + trailing
+        return opening + normalized_inner + closing
+
+    return group_pattern.sub(normalize_group, ref_block)
+
+
 def normalize_reference_markup(ref_block: str) -> str:
     """Normalize reference-only metadata before punctuation is added."""
     # Journal guidance prefers <collab> for consortium/corporate authors.
@@ -299,6 +532,10 @@ def normalize_reference_markup(ref_block: str) -> str:
         ref_block,
         flags=re.S,
     )
+
+    # CSL et-al settings affect rendered citation text but Pandoc's structured
+    # JATS output retains every author.  Normalize the actual JATS author group.
+    ref_block = truncate_reference_author_groups(ref_block)
 
     # Strip ISSN values from rendered references; they create noisy run-on output.
     ref_block = re.sub(
@@ -811,6 +1048,12 @@ txt = re.sub(
     txt,
     flags=re.S | re.I,
 )
+
+# Figure captions use a short title (automatically bold on the journal site)
+# followed by explanatory paragraph text.  Run this after removing the
+# generated "Figure n:" prefix so an intended leading <bold> title is visible.
+# Table captions remain title-only.
+txt = normalize_figure_captions(txt)
 
 # Move trailing table notes into <table-wrap-foot> when written as a paragraph
 # immediately after </table-wrap>.
