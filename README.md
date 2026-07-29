@@ -10,6 +10,20 @@ Markdown files to docx, pdf and JATS-XML files.
 - [panflute](https://github.com/sergiocorreia/panflute) (`pip install panflute`)
 - XeLaTeX (for PDF output)
 
+
+
+## Repository layout
+
+```
+bin/          wrapper scripts (including gn-jats and gn-jats-validate)
+filters/      Lua and Python Pandoc filters
+profiles/     versioned journal/importer contracts and rule provenance
+templates/    LaTeX template, JATS-XML template, DOCX reference doc, CSL, fonts
+tests/        regression fixtures for publisher-specific rules
+validators/   executable profile-aware preflight checks
+```
+
+
 ## Usage
 
 All scripts take the input `.md` file as the first argument and derive the
@@ -41,12 +55,14 @@ Filter order matters and must not be changed.
 **JATS pipeline:**
 1. `normalize_pandoc_inputs.lua` — rewrites BibTeX italic markers; promotes table IDs
 2. `pandoc-crossref` — resolves `@fig:` / `@tbl:` cross-references
-3. `fix-figtbl-xref.py` — converts figure/table elements to raw JATS blocks
+3. `fix-figtbl-xref.py` — converts figure/table elements to raw JATS blocks and
+   maps the leading bold caption marker to `<title>` plus explanatory `<p>`
 4. `--citeproc` — processes citations using BibTeX input and CSL
 5. JATS writer using Pandoc and an XML template
 6. `postprocess-jats.py` — sorts and styles references, limits displayed author
-   lists to three plus `<etal/>`, structures figure captions, normalizes unsafe
-   spacing, and applies the automated-review exception
+   lists to three plus `<etal/>`, retains a warning-producing legacy caption
+   fallback, normalizes unsafe spacing, and applies the automated-review
+   exception
 7. `gn-jats-validate` — enforces the versioned Wellcome Genome Notes importer
    profile; `gn-jats` stops with a non-zero status if this preflight fails
 
@@ -71,13 +87,35 @@ python3 -m unittest discover -v
 
 **PDF pipeline:** `pandoc-crossref` → `--citeproc` → XeLaTeX.
 
-## Repository layout
 
+
+## Figure-caption authoring
+
+Mark the short, main part of every figure caption with a leading bold span:
+
+```markdown
+![**Hi-C contact map of the *Species name* genome assembly**. Assembled chromosomes are shown in order of size.](Fig_3_Pretext.gif){#fig:Fig_3_Pretext}
 ```
-bin/          wrapper scripts (including gn-jats and gn-jats-validate)
-filters/      Lua and Python Pandoc filters
-profiles/     versioned journal/importer contracts and rule provenance
-templates/    LaTeX template, JATS-XML template, DOCX reference doc, CSL, fonts
-tests/        regression fixtures for publisher-specific rules
-validators/   executable profile-aware preflight checks
+
+This single marker serves both outputs: it makes the main caption bold in the
+local PDF/DOCX and tells the JATS filter to generate:
+
+```xml
+<caption><title>Hi-C contact map of the <italic>Species name</italic> genome assembly.</title><p>Assembled chromosomes are shown in order of size.</p></caption>
 ```
+
+The filter deliberately removes `<bold>` from the JATS `<title>` because the
+journal styles the title automatically. Put the delimiter immediately after
+the closing `**`; a delimiter already inside the marker is also accepted. For
+a title-only caption, make the whole caption bold. A bold span later in the
+explanatory prose is not treated as the title marker.
+
+Older unmarked multi-sentence captions remain convertible: the post-processor
+uses its safe first-sentence fallback and prints a warning naming the figure.
+Correct the Markdown marker before preparing a new submission batch rather
+than relying on that fallback.
+
+Do not put bibliography citations such as `[@smith2020]` inside figure or table
+captions. Figures/tables become raw JATS before the outer cite processor runs,
+so the filter stops with a named error instead of allowing an unresolved
+citation into a submission. Put the citation in adjacent body text.

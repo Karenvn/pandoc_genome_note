@@ -107,7 +107,7 @@ def _first_caption_sentence_end(markup: str) -> int | None:
 def normalize_figure_captions(xml_text: str) -> str:
     """Split figure captions into the journal's title/paragraph structure."""
 
-    def normalize_caption(match: re.Match) -> str:
+    def normalize_caption(match: re.Match, figure_id: str) -> str:
         opening, title_markup, following, closing = match.groups()
         title_markup = title_markup.strip()
 
@@ -144,6 +144,11 @@ def normalize_figure_captions(xml_text: str) -> str:
             heading = title_markup[:sentence_end].strip()
             remainder = title_markup[sentence_end:].strip()
             if remainder:
+                print(
+                    f"warning: {figure_id} uses legacy first-sentence caption "
+                    "splitting; mark the intended title with leading **bold**",
+                    file=sys.stderr,
+                )
                 return (
                     f"{opening}<title>{heading}</title>"
                     f"<p>{remainder}</p>{closing}"
@@ -153,16 +158,20 @@ def normalize_figure_captions(xml_text: str) -> str:
 
     def normalize_figure(match: re.Match) -> str:
         figure = match.group(0)
+        id_match = re.search(
+            r'<fig(?=[\s>])[^>]*\bid\s*=\s*["\']([^"\']+)["\']', figure
+        )
+        figure_id = id_match.group(1) if id_match else "figure with no id"
         return re.sub(
             r"(<caption>)\s*<title>(.*?)</title>(.*?)\s*(</caption>)",
-            normalize_caption,
+            lambda caption_match: normalize_caption(caption_match, figure_id),
             figure,
             count=1,
             flags=re.S | re.I,
         )
 
     return re.sub(
-        r"<fig\b[^>]*>.*?</fig>",
+        r"<fig(?=[\s>])[^>]*>.*?</fig>",
         normalize_figure,
         xml_text,
         flags=re.S | re.I,

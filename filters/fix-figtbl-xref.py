@@ -5,13 +5,17 @@
 * Renames fig: / tbl: identifiers to fN / TN
 * Converts Cite & @ref links into <xref>
 * Emits raw JATS <fig> and <table-wrap> blocks that match the journal template
+* Splits an explicit leading-bold figure title from explanatory caption prose
 
 Works ***before*** the JATS writer, so it operates on Pandoc Figure and Table
 objects.
 """
 
+import json
+from html import escape as escape_xml
 import re
 from panflute import *  # Figure, Table, Cite, etc.
+from panflute.elements import from_json
 
 # ------------------------------------------------------------------
 # helpers -----------------------------------------------------------
@@ -28,49 +32,198 @@ def find_first_image(node):
     return None
 
 
-# --- caption/render helpers (preserve italics & bold in titles) ---
+# --- caption/render helpers -------------------------------------------------
 
-def _render_inlines_to_jats(inlines):
-    out = []
-    for x in (inlines or []):
-        if isinstance(x, Emph):
-            out.append('<italic>' + _render_inlines_to_jats(x.content) + '</italic>')
-        elif isinstance(x, Strong):
-            out.append('<bold>' + _render_inlines_to_jats(x.content) + '</bold>')
-        elif isinstance(x, (Space, SoftBreak, LineBreak)):
-            out.append(' ')
-        elif isinstance(x, Code):
-            out.append('<monospace>' + x.text + '</monospace>')
-        elif isinstance(x, Str):
-            out.append(x.text)
-        elif hasattr(x, 'content'):
-            out.append(_render_inlines_to_jats(x.content))
+_SPACING_TYPES = (Space, SoftBreak, LineBreak)
+_TITLE_PUNCTUATION = ".!?:"
+
+
+def _flatten_caption_blocks(blocks):
+    inlines = []
+    for block in blocks:
+        if inlines:
+            inlines.append(Space())
+        if isinstance(block, (Para, Plain)):
+            inlines.extend(block.content)
         else:
-            out.append(stringify(x))
-    return ''.join(out).strip()
+            text = stringify(block).strip()
+            if text:
+                inlines.append(Str(text))
+    return list(inlines)
 
 
-def caption_to_jats_text(caption):
-    """Return caption text with inline JATS tags across Panflute versions."""
-    # Newer Panflute: Caption object with optional .long/.short
+def _caption_inlines(caption):
+    """Return caption inlines across the Panflute caption representations."""
     if type(caption).__name__ == 'Caption':
         if hasattr(caption, 'long') and caption.long:
-            blk = caption.long[0] if len(caption.long) > 0 else None
-            if isinstance(blk, (Para, Plain)):
-                return _render_inlines_to_jats(blk.content)
-            if blk is not None:
-                return stringify(blk).strip()
+            return _flatten_caption_blocks(caption.long)
         if hasattr(caption, 'short') and caption.short:
-            return _render_inlines_to_jats(caption.short)
+            return list(caption.short)
         if hasattr(caption, 'content') and caption.content:
-            return _render_inlines_to_jats(caption.content)
-        return ''
-    # Older forms
+            content = list(caption.content)
+            if all(isinstance(item, (Para, Plain)) for item in content):
+                return _flatten_caption_blocks(content)
+            return content
+        return []
     if isinstance(caption, (list, ListContainer)):
-        return _render_inlines_to_jats(caption)
+        content = list(caption)
+        if all(isinstance(item, (Para, Plain)) for item in content):
+            return _flatten_caption_blocks(content)
+        return content
     if isinstance(caption, (Para, Plain)):
-        return _render_inlines_to_jats(caption.content)
-    return stringify(caption).strip()
+        return list(caption.content)
+    text = stringify(caption).strip()
+    return [Str(text)] if text else []
+
+
+def _trim_leading_spacing(inlines):
+    inlines = list(inlines)
+    while inlines and isinstance(inlines[0], _SPACING_TYPES):
+        inlines.pop(0)
+    return inlines
+
+
+def _strip_crossref_figure_prefix(inlines, expected_number):
+    """Remove the ``Figure n:`` prefix inserted by pandoc-crossref."""
+    inlines = _trim_leading_spacing(inlines)
+    if not inlines or not isinstance(inlines[0], Str):
+        return inlines
+    if inlines[0].text.casefold() != 'figure':
+        return inlines
+
+    index = 1
+    while index < len(inlines) and isinstance(inlines[index], _SPACING_TYPES):
+        index += 1
+    if index >= len(inlines) or not isinstance(inlines[index], Str):
+        return inlines
+    number_match = re.fullmatch(r'(\d+)[.:]?', inlines[index].text)
+    if not number_match:
+        return inlines
+    if number_match.group(1) != str(expected_number):
+        raise RuntimeError(
+            f'pandoc-crossref numbered this caption Figure '
+            f'{number_match.group(1)}, but its identifier expects Figure '
+            f'{expected_number}'
+        )
+
+    index += 1
+    while index < len(inlines) and isinstance(inlines[index], _SPACING_TYPES):
+        index += 1
+    return inlines[index:]
+
+
+def _bibliographic_citation_ids(node):
+    """Return citation IDs that are not figure/table cross-references."""
+    found = []
+
+    def collect(item):
+        if isinstance(item, Cite):
+            found.extend(
+                citation.id
+                for citation in item.citations
+                if not re.match(r'^(?:fig|tbl)[\-:]', citation.id)
+            )
+        if hasattr(item, 'content'):
+            for child in item.content:
+                collect(child)
+
+    if isinstance(node, (list, ListContainer)):
+        for item in node:
+            collect(item)
+    else:
+        collect(node)
+    return list(dict.fromkeys(found))
+
+
+def _reject_bibliographic_caption_citations(caption, context):
+    citation_ids = _bibliographic_citation_ids(caption)
+    if citation_ids:
+        rendered_ids = ', '.join(f'@{citation_id}' for citation_id in citation_ids)
+        raise RuntimeError(
+            f'{context} caption contains bibliographic citation(s) {rendered_ids}. '
+            'Caption citations cannot be resolved after raw JATS figure/table '
+            'conversion; move the citation to adjacent body text.'
+        )
+
+
+def _split_explicit_figure_caption(caption, expected_number):
+    """Split a leading Strong title marker from explanatory caption prose."""
+    inlines = _strip_crossref_figure_prefix(
+        _caption_inlines(caption), expected_number
+    )
+    if not inlines:
+        return [], []
+    if not isinstance(inlines[0], Strong):
+        return inlines, []
+
+    title = list(inlines[0].content)
+    prose = _trim_leading_spacing(inlines[1:])
+
+    # The templates conventionally put the full stop just outside ``**``.
+    # Move it (or another title delimiter) into the JATS title exactly once.
+    if prose and isinstance(prose[0], Str) and prose[0].text:
+        token = prose[0].text
+        punctuation = token[0]
+        if punctuation in _TITLE_PUNCTUATION:
+            title_text = ''.join(stringify(inline) for inline in title).rstrip()
+            if not title_text.endswith(punctuation):
+                title.append(Str(punctuation))
+            if len(token) == 1:
+                prose.pop(0)
+            else:
+                prose[0] = Str(token[1:])
+            prose = _trim_leading_spacing(prose)
+
+    return title, prose
+
+
+def _render_inline_groups_to_jats(groups, doc):
+    """Render inline groups with Pandoc's JATS writer and unwrap their ``p``s.
+
+    Using the writer here preserves links, escaping, italics, super/subscripts,
+    code, and other inline JATS rather than maintaining a lossy local renderer.
+    """
+    nonempty_groups = [list(group) for group in groups if group]
+    if not nonempty_groups:
+        return []
+    # JSON round-tripping drops parent links, unlike ``deepcopy`` on Panflute
+    # nodes, so rendering the fragments cannot disturb the source Figure tree.
+    cloned_groups = [
+        json.loads(
+            json.dumps([inline.to_json() for inline in group]),
+            object_hook=from_json,
+        )
+        for group in nonempty_groups
+    ]
+    blocks = [Plain(*group) for group in cloned_groups]
+    fragment = Doc(*blocks, api_version=doc.api_version)
+    rendered = convert_text(
+        fragment,
+        input_format='panflute',
+        output_format='jats',
+        extra_args=['--wrap=none'],
+    ).strip()
+    paragraphs = re.findall(r'<p(?:\s[^>]*)?>(.*?)</p>', rendered, flags=re.S)
+    if len(paragraphs) != len(nonempty_groups):
+        raise RuntimeError(f'Could not unwrap Pandoc JATS caption output: {rendered}')
+    return [paragraph.strip() for paragraph in paragraphs]
+
+
+def caption_to_jats_text(caption, doc, context):
+    """Return a complete caption as inline JATS."""
+    _reject_bibliographic_caption_citations(caption, context)
+    rendered = _render_inline_groups_to_jats([_caption_inlines(caption)], doc)
+    return rendered[0] if rendered else ''
+
+
+def figure_caption_to_jats(caption, doc, figure_number):
+    """Return the explicit Markdown title and optional prose as inline JATS."""
+    _reject_bibliographic_caption_citations(caption, f'Figure {figure_number}')
+    title, prose = _split_explicit_figure_caption(caption, figure_number)
+    rendered = _render_inline_groups_to_jats([title, prose], doc)
+    if not rendered:
+        return '', ''
+    return rendered[0], rendered[1] if prose else ''
 
 
 # ------------------------------------------------------------------
@@ -139,14 +292,16 @@ def action(elem, doc):
         parts = [f'<fig position="float" fig-type="figure" id="{rid}">',
                  f'<label>{text}. </label>']
 
-        # caption -> title ---------------------------------------------------
+        # A leading Markdown Strong span is the author-controlled boundary
+        # between the short caption title and its explanatory prose.
         if elem.caption:
-            cap_text = caption_to_jats_text(elem.caption)
-            if cap_text:
-                parts.append(f'<caption><title>{cap_text}</title></caption>')
-
-
-
+            cap_title, cap_prose = figure_caption_to_jats(elem.caption, doc, idx)
+            if cap_title:
+                caption_parts = [f'<caption><title>{cap_title}</title>']
+                if cap_prose:
+                    caption_parts.append(f'<p>{cap_prose}</p>')
+                caption_parts.append('</caption>')
+                parts.append(''.join(caption_parts))
 
         # graphic ------------------------------------------------------------
         img = find_first_image(elem)
@@ -154,6 +309,7 @@ def action(elem, doc):
             href = img.url
             if href.lower().endswith('.png'):
                 href = href[:-4] + '.gif'
+            href = escape_xml(href, quote=True)
             graphic_id = f"figure{idx}"
             parts.append(f'<graphic id="{graphic_id}" xlink:href="{href}" />')
 
@@ -170,7 +326,7 @@ def action(elem, doc):
 
         # ------- caption: replace the single Para with a RawBlock ----------
         if elem.caption:
-            cap_text = caption_to_jats_text(elem.caption)
+            cap_text = caption_to_jats_text(elem.caption, doc, f'Table {idx}')
             elem.caption.content = [RawBlock(             # ← replaces <p> … </p>
                 f'<title>{cap_text}</title>', # ← becomes <title> … </title>
                 format='jats'                              #     seen verbatim by the writer

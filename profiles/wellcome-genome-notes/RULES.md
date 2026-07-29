@@ -22,6 +22,7 @@ profile.
 | `uat-feedback-2026-07-29` | Mike's UAT feedback supplied in the conversation on 2026-07-29; archive a local copy when available | not locally archived |
 | `uat-rendered-pdf` | `/Users/kh18/2026_Testing_the_API/Jul26PDF.pdf` | `7ed498b3bb73981a3fbcfa9ed0e3d1f05ff61c1b3ec7b10dac85fe52e7ae2d26` |
 | `uat-source-xml` | `/Users/kh18/Documents/Psyche_2026/Dysauxes_ancilla_drafted/Dysauxes_ancilla/ilDysAnci1.xml` | `8bef4a91e2ed96749556516949fc691074eac965b88b9591414cb6898ec291e4` |
+| `published-example-11-481-v1` | Wellcome Open Research article 11-481/v1 (`wellcomeopenresearch_11-481_v1.xml` and `.pdf` under `/Users/kh18/2026_Testing_the_API/`), retrieved 2026-07-29 | XML: `cdf23e458cba6afc2742a8227fd26157ab29bc5c42312f49972b2fce43e98b7e`; PDF: `d4ad441c7f14b6642e9301c85f7c4e7f2ba7e39b69f1f4ba55ee88d9af4b88e2` |
 
 The hashes identify the exact evidence files used to create this profile. If a
 publisher supplies revised instructions, retain the old JSON profile and add a
@@ -46,13 +47,27 @@ new version rather than editing a profile already used for submissions.
 | `WGN-013` | Every graphic has a unique ID and a local `xlink:href`; table column-width hints are absent. | `api-correspondence` |
 | `WGN-014` | The automated reviewer sub-article and its required metadata are present. | `publisher-template` |
 | `WGN-015` | Submission ZIPs are flat, contain exactly one XML identical to the validated file, contain every referenced graphic, pass ZIP integrity checks, and exclude macOS metadata. | `api-correspondence` |
-| `WGN-016` | Figure captions contain one short `<title>` followed by explanatory `<p>` text. The title is not wrapped in `<bold>` because the journal site styles it automatically. | `uat-feedback-2026-07-29`, `publisher-template` |
+| `WGN-016` | Figure captions contain one short `<title>` followed by optional explanatory `<p>` text. The title is not wrapped in `<bold>` because the journal styles it automatically. | `uat-feedback-2026-07-29`, `publisher-template`, `published-example-11-481-v1` |
 | `WGN-017` | Reference display lists at most three direct author entries (`name` or `collab`). When a source has four or more authors, generation retains the first three and appends exactly one terminal `<etal/>`. Exactly three-author sources remain valid without `<etal/>`. | `reference-style`, `uat-feedback-2026-07-29` |
 | `WGN-018` | The automated review mentions `Table 4` as plain text, not as an `<xref>` jump link. Main-article table links are unaffected. | `uat-feedback-2026-07-29` |
 | `WGN-019` | Do not emit U+00A0 or U+202F, which rendered as `#` in UAT. Use comma thousands grouping and an ordinary ASCII space between values and units. | `uat-source-xml`, `uat-rendered-pdf`, `publisher-template` |
 
 The validator also retains bibliography hygiene checks that prevent known
 reference-conversion problems before JATS generation.
+
+### Source authoring convention for WGN-016
+
+The canonical Markdown form is
+`![**Main caption title**. Explanatory text.](figure.gif){#fig:Fig_N}`.
+The leading `Strong` span is an author-controlled semantic boundary as well as
+the bold styling used in local PDF/DOCX output. The JATS figure filter unwraps
+that span into `<title>` and moves the remaining inlines into `<p>`, preserving
+inline JATS such as italics and external links. Title-only captions mark the
+whole caption. Unmarked legacy multi-sentence captions use a warning-producing
+first-sentence fallback; the fallback is migration support, not the normal
+batch-authoring method. Bibliographic citations are not supported inside raw
+figure/table captions and generation fails explicitly if one is found; cite
+the source in adjacent body text.
 
 `WGN-017` is the selected Genome Notes display convention. The publisher's
 reference guide says three authors plus `<etal/>` is usual rather than an
