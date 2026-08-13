@@ -53,11 +53,14 @@
   <sub-article article-type="reviewer-report" id="auto">
     <front-stub>
       <title-group><article-title>Reviewer response for version {version}</article-title></title-group>
+      <contrib-group>
+        <contrib contrib-type="author"><collab>Automated Benchmarking</collab></contrib>
+      </contrib-group>
       <custom-meta-group>
         <custom-meta><meta-name>recommendation</meta-name><meta-value>approved</meta-value></custom-meta>
         <custom-meta><meta-name>isAutomated</meta-name><meta-value>true</meta-value></custom-meta>
       </custom-meta-group>
     </front-stub>
-    <body><p>All automated benchmarking data are provided in Table 4.</p></body>
+    <body><p>Automated benchmarking assesses genome completeness, contiguity, base accuracy, functional completeness and chromosome status.</p></body>
   </sub-article>
 </article>

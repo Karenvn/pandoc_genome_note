@@ -208,31 +208,19 @@ class RendererCompatibilityTests(unittest.TestCase):
         output = run_postprocessor("<article><body><p>≥ 40</p></body></article>")
         self.assertIn("≥ 40", output)
 
-    def test_only_automated_review_table_4_link_is_unwrapped(self) -> None:
+    def test_automated_review_table_link_is_not_silently_rewritten(self) -> None:
         source = (
             '<article><body><p><xref ref-type="table" rid="T4">Table 4</xref></p></body>'
             '<sub-article id="auto" article-type="reviewer-report"><body><p>'
-            '<xref rid="T4" ref-type="table">Table 4</xref> and '
-            '<xref ref-type="table" rid="T5">Table 5</xref>'
+            '<xref rid="T4" ref-type="table">Table 4</xref>'
             "</p></body></sub-article></article>"
         )
         output = run_postprocessor(source)
-        self.assertEqual(output.count('rid="T4"'), 1)
-        self.assertIn('rid="T5"', output)
+        self.assertEqual(output.count('rid="T4"'), 2)
         self.assertIn(
-            '<sub-article id="auto" article-type="reviewer-report"><body><p>Table 4 and ',
+            '<sub-article id="auto" article-type="reviewer-report"><body><p><xref rid="T4" ref-type="table">Table 4</xref>',
             output,
         )
-
-    def test_automated_review_attribute_spacing_is_accepted(self) -> None:
-        source = (
-            '<article><sub-article id = "auto" article-type = "reviewer-report">'
-            '<body><p><xref rid = "T4" ref-type = "table">Table 4</xref>'
-            "</p></body></sub-article></article>"
-        )
-        output = run_postprocessor(source)
-        self.assertNotIn("<xref", output)
-        self.assertIn("<p>Table 4</p>", output)
 
 
 if __name__ == "__main__":

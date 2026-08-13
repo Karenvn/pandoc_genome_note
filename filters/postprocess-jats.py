@@ -178,33 +178,6 @@ def normalize_figure_captions(xml_text: str) -> str:
     )
 
 
-def normalize_automated_review_table_reference(xml_text: str) -> str:
-    """Render the automated review's Table 4 mention as plain text.
-
-    The publisher reported that this jump link interferes with importing the
-    automated report.  Scope the change to the ``id=auto`` reviewer sub-article
-    so ordinary article-body table cross-references remain active.
-    """
-
-    def normalize_review(match: re.Match) -> str:
-        review = match.group(0)
-        return re.sub(
-            r'<xref\b(?=[^>]*\bref-type\s*=\s*["\']table["\'])'
-            r'(?=[^>]*\brid\s*=\s*["\']T4["\'])[^>]*>\s*Table\s+4\s*</xref>',
-            'Table 4',
-            review,
-            flags=re.S | re.I,
-        )
-
-    return re.sub(
-        r'<sub-article\b(?=[^>]*\barticle-type\s*=\s*["\']reviewer-report["\'])'
-        r'(?=[^>]*\bid\s*=\s*["\']auto["\'])[^>]*>.*?</sub-article>',
-        normalize_review,
-        xml_text,
-        flags=re.S | re.I,
-    )
-
-
 # Mapping of original ref-id to new ref-id
 mapping = {}
 
@@ -263,7 +236,6 @@ def normalize_credit_roles(xml_text: str) -> str:
 
 txt = normalize_credit_roles(txt)
 txt = normalize_renderer_unsafe_spaces(txt)
-txt = normalize_automated_review_table_reference(txt)
 
 #1)-----Patching the tables-----------
 

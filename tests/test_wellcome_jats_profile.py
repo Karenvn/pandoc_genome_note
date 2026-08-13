@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -11,7 +12,10 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 VALIDATOR_PATH = REPO_ROOT / "validators" / "wellcome_jats.py"
 LEGACY_PROFILE_PATH = REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.0.0.json"
-PROFILE_PATH = REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.1.0.json"
+HISTORICAL_PROFILE_PATH = (
+    REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.1.0.json"
+)
+PROFILE_PATH = REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.2.0.json"
 FIXTURE_PATH = (
     REPO_ROOT
     / "tests"
@@ -19,6 +23,9 @@ FIXTURE_PATH = (
     / "wellcome-genome-notes"
     / "minimal-valid.xml"
 )
+HISTORICAL_FIXTURE_PATH = FIXTURE_PATH.with_name("minimal-valid-1.1.0.xml")
+TEMPLATE_PATH = REPO_ROOT / "templates" / "tol_jats_publishing.xml"
+VALIDATOR_WRAPPER_PATH = REPO_ROOT / "bin" / "gn-jats-validate"
 
 spec = importlib.util.spec_from_file_location("wellcome_jats", VALIDATOR_PATH)
 assert spec and spec.loader
@@ -32,7 +39,13 @@ class ProfileValidationTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.profile = json.loads(PROFILE_PATH.read_text(encoding="utf-8"))
         cls.legacy_profile = json.loads(LEGACY_PROFILE_PATH.read_text(encoding="utf-8"))
+        cls.historical_profile = json.loads(
+            HISTORICAL_PROFILE_PATH.read_text(encoding="utf-8")
+        )
         cls.valid_xml = FIXTURE_PATH.read_text(encoding="utf-8")
+        cls.historical_valid_xml = HISTORICAL_FIXTURE_PATH.read_text(
+            encoding="utf-8"
+        )
 
     def findings_for(self, xml_text: str, profile=None):
         with tempfile.TemporaryDirectory() as directory:
@@ -49,6 +62,16 @@ class ProfileValidationTests(unittest.TestCase):
 
     def test_known_good_fixture_passes(self) -> None:
         self.assertEqual(self.error_codes(self.valid_xml), set())
+
+    def test_validator_wrapper_uses_current_profile(self) -> None:
+        completed = subprocess.run(
+            [str(VALIDATOR_WRAPPER_PATH), str(FIXTURE_PATH)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        self.assertIn("v1.2.0", completed.stdout)
 
     def test_article_type_is_exact(self) -> None:
         broken = self.valid_xml.replace('article-type="other"', 'article-type="data-article"', 1)
@@ -191,15 +214,75 @@ class ProfileValidationTests(unittest.TestCase):
         )
         self.assertIn("profile-figure-caption-prose", self.error_codes(broken))
 
-    def test_automated_review_table_4_must_be_plain_text(self) -> None:
+    def test_automated_review_collective_name_is_required(self) -> None:
         broken = self.valid_xml.replace(
-            "provided in Table 4.",
-            'provided in <xref rid="T4" ref-type="table">Table 4</xref>.',
+            "<collab>Automated Benchmarking</collab>",
+            "<name><surname>Automated Benchmarking</surname></name>",
+            1,
+        )
+        self.assertIn(
+            "profile-automated-review-contributor", self.error_codes(broken)
+        )
+
+    def test_automated_review_collective_name_is_exact(self) -> None:
+        broken = self.valid_xml.replace(
+            "<collab>Automated Benchmarking</collab>",
+            "<collab>Automated Benchmark</collab>",
+            1,
+        )
+        self.assertIn(
+            "profile-automated-review-contributor", self.error_codes(broken)
+        )
+
+    def test_automated_review_body_must_not_be_empty(self) -> None:
+        broken = self.valid_xml.replace(
+            "<body><p>Automated benchmarking assesses genome completeness, contiguity, base accuracy, functional completeness and chromosome status.</p></body>",
+            "<body><p></p></body>",
+            1,
+        )
+        self.assertIn("profile-automated-review-body", self.error_codes(broken))
+
+    def test_automated_review_table_xref_is_rejected(self) -> None:
+        broken = self.valid_xml.replace(
+            "chromosome status.",
+            'chromosome status. <xref rid="T5" ref-type="table">Table 5</xref>.',
             1,
         )
         codes = self.error_codes(broken)
         self.assertIn("profile-automated-review-table-xref", codes)
         self.assertIn("profile-automated-review-table-text", codes)
+
+    def test_automated_review_plain_table_reference_is_rejected(self) -> None:
+        broken = self.valid_xml.replace(
+            "chromosome status.",
+            "chromosome status. Results are reported in the table above.",
+            1,
+        )
+        codes = self.error_codes(broken)
+        self.assertNotIn("profile-automated-review-table-xref", codes)
+        self.assertIn("profile-automated-review-table-text", codes)
+
+    def test_profile_1_1_preserves_historical_table_4_rule(self) -> None:
+        self.assertEqual(
+            self.error_codes(self.historical_valid_xml, self.historical_profile),
+            set(),
+        )
+        broken = self.historical_valid_xml.replace(
+            "provided in Table 4.",
+            'provided in <xref rid="T4" ref-type="table">Table 4</xref>.',
+            1,
+        )
+        codes = self.error_codes(broken, self.historical_profile)
+        self.assertIn("profile-automated-review-table-xref", codes)
+        self.assertIn("profile-automated-review-table-text", codes)
+
+    def test_canonical_template_uses_collective_reviewer_without_table_reference(self) -> None:
+        template = TEMPLATE_PATH.read_text(encoding="utf-8")
+        automated_review = template.split(
+            '<sub-article article-type="reviewer-report" id="auto">', 1
+        )[1]
+        self.assertIn("<collab>Automated Benchmarking</collab>", automated_review)
+        self.assertNotRegex(automated_review.lower(), r"\btables?\b")
 
     def test_renderer_unsafe_spacing_characters_are_rejected(self) -> None:
         literal = self.valid_xml.replace("Example.", "1\u202f000.", 1)
@@ -217,8 +300,8 @@ class ProfileValidationTests(unittest.TestCase):
             "<title><bold>Example figure. More text.</bold></title>",
             1,
         ).replace(
-            "provided in Table 4.",
-            'provided in <xref rid="T4" ref-type="table">Table 4</xref>.',
+            "chromosome status.",
+            'chromosome status. <xref rid="T5" ref-type="table">Table 5</xref>.',
             1,
         ).replace("Example.</p>", "1\u202f000.</p>", 1)
         self.assertNotIn(

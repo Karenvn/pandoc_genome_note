@@ -17,10 +17,10 @@ from typing import Callable, Iterable
 from xml.etree import ElementTree as ET
 
 
-VALIDATOR_VERSION = "1.1.0"
+VALIDATOR_VERSION = "1.2.0"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PROFILE = (
-    REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.1.0.json"
+    REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.2.0.json"
 )
 XLINK_HREF = "{http://www.w3.org/1999/xlink}href"
 
@@ -680,6 +680,77 @@ def check_automated_review(
 
     review = matches[0]
     review_body = first_child(review, "body")
+
+    if review_profile.get("body_text_required"):
+        review_bodies = direct_children(review, "body")
+        if len(review_bodies) != 1 or not element_text(review_bodies[0]):
+            findings.append(
+                Finding(
+                    "ERROR",
+                    "profile-automated-review-body",
+                    "Automated review must contain exactly one non-empty direct <body>",
+                )
+            )
+
+    required_contributor = review_profile.get("required_contributor")
+    if required_contributor:
+        front_stub = first_child(review, "front-stub")
+        contrib_type = required_contributor["contrib_type"]
+        identity_element = required_contributor["element"]
+        expected_identity = required_contributor["text"]
+        contributors = [
+            contrib
+            for contrib in descendants(front_stub, "contrib")
+            if contrib.attrib.get("contrib-type") == contrib_type
+        ]
+        correctly_identified = [
+            contrib
+            for contrib in contributors
+            if len(direct_children(contrib, identity_element)) == 1
+            and element_text(direct_children(contrib, identity_element)[0])
+            == expected_identity
+            and not direct_children(contrib, "name")
+        ]
+        if len(contributors) != 1 or len(correctly_identified) != 1:
+            findings.append(
+                Finding(
+                    "ERROR",
+                    "profile-automated-review-contributor",
+                    "Automated review must contain exactly one "
+                    f'{contrib_type!r} contributor identified by '
+                    f"<{identity_element}>{expected_identity}</{identity_element}> "
+                    "and not by a personal <name>",
+                )
+            )
+
+    for forbidden in review_profile.get("forbidden_references", []):
+        forbidden_type = forbidden["ref_type"]
+        matching_xrefs = [
+            xref
+            for xref in descendants(review_body, "xref")
+            if xref.attrib.get("ref-type") == forbidden_type
+        ]
+        if matching_xrefs:
+            findings.append(
+                Finding(
+                    "ERROR",
+                    "profile-automated-review-table-xref",
+                    "Automated review body must not contain a "
+                    f"{forbidden_type} cross-reference",
+                )
+            )
+        visible_text = re.sub(r"\s+", " ", element_text(review_body)).strip()
+        text_pattern = forbidden.get("text_pattern")
+        if text_pattern and re.search(text_pattern, visible_text, flags=re.I):
+            findings.append(
+                Finding(
+                    "ERROR",
+                    "profile-automated-review-table-text",
+                    "Automated review body must not refer to a "
+                    f"{forbidden_type} in prose",
+                )
+            )
+
     for required in review_profile.get("plain_text_references", []):
         expected_type = required["ref_type"]
         expected_rid = required["rid"]

@@ -1,0 +1,140 @@
+{
+  "profile_id": "wellcome-open-research.genome-notes",
+  "version": "1.2.0",
+  "effective_date": "2026-08-13",
+  "description": "Publisher/importer contract for Wellcome Open Research Genome Notes, layered on top of JATS Publishing 1.2.",
+  "jats": {
+    "doctype_public": "-//NLM//DTD JATS (Z39.96) Journal Publishing DTD v1.2 20190208//EN",
+    "doctype_system": "http://jats.nlm.nih.gov/publishing/1.2/JATS-journalpublishing1.dtd",
+    "article_type": "other",
+    "namespaces": {
+      "xmlns:mml": "http://www.w3.org/1998/Math/MathML",
+      "xmlns:xlink": "http://www.w3.org/1999/xlink"
+    }
+  },
+  "journal_meta": {
+    "journal_id_type": "pmc",
+    "journal_id": "Wellcome Open Res",
+    "issn_pub_type": "epub",
+    "issn": "2398-502X"
+  },
+  "article_categories": [
+    {
+      "attributes": {"subj-group-type": "heading"},
+      "subjects": [
+        {"attributes": {}, "text": "Genome Notes"}
+      ]
+    },
+    {
+      "attributes": {"subj-group-type": "terms"},
+      "subjects": [
+        {"attributes": {}, "text": "Genetics"},
+        {"attributes": {"content-type": "primary3rdlevel"}, "text": "Biological sciences"},
+        {"attributes": {}, "text": "Natural sciences"}
+      ]
+    },
+    {
+      "attributes": {"subj-group-type": "f1000-category"},
+      "subjects": [
+        {"attributes": {}, "text": "Biological Sciences"}
+      ]
+    }
+  ],
+  "required_custom_meta": {
+    "gateway": "treeoflife",
+    "articletype": "genome-notes"
+  },
+  "submitter": {
+    "surname": "van Niekerk",
+    "given_names": "Karen",
+    "email": "tol-genome-note@sanger.ac.uk"
+  },
+  "author": {
+    "single_line_elements": ["surname", "given-names", "collab", "email"]
+  },
+  "credit": {
+    "content_type": "http://credit.niso.org/",
+    "allowed_terms": [
+      "Conceptualization",
+      "Data Curation",
+      "Formal Analysis",
+      "Funding Acquisition",
+      "Investigation",
+      "Methodology",
+      "Project Administration",
+      "Resources",
+      "Software",
+      "Supervision",
+      "Validation",
+      "Visualization",
+      "Writing – Original Draft Preparation",
+      "Writing – Review & Editing"
+    ]
+  },
+  "country": {
+    "format": "^[A-Z]{2}$",
+    "forbidden_codes": ["UK"],
+    "preferred_replacements": {"UK": "GB"}
+  },
+  "body": {
+    "forbidden_top_level_section_ids": ["main-body"],
+    "forbidden_top_level_section_titles": ["Main body"],
+    "maximum_section_depth": 2
+  },
+  "figures": {
+    "caption": {
+      "required_title_count": 1,
+      "maximum_sentences_in_title": 1,
+      "prose_element": "p",
+      "prose_must_follow_title": true,
+      "forbidden_title_descendants": ["bold"]
+    }
+  },
+  "references": {
+    "pub_id_order": ["pmid", "doi", "pmcid"],
+    "forbidden_name_elements": ["string-name"],
+    "doi_must_be_pub_id": true,
+    "author_display": {
+      "person_group_type": "author",
+      "entry_elements": ["name", "collab"],
+      "maximum_entries": 3,
+      "truncation_element": "etal",
+      "maximum_truncation_elements": 1,
+      "truncation_must_follow_entries": true,
+      "entries_required_before_truncation": 3,
+      "generation_add_truncation_when_source_exceeds_maximum": true
+    }
+  },
+  "automated_review": {
+    "article_type": "reviewer-report",
+    "id": "auto",
+    "required_custom_meta": {
+      "recommendation": "approved",
+      "isAutomated": "true"
+    },
+    "body_text_required": true,
+    "required_contributor": {
+      "contrib_type": "author",
+      "element": "collab",
+      "text": "Automated Benchmarking"
+    },
+    "forbidden_references": [
+      {"ref_type": "table", "text_pattern": "\\btables?\\b"}
+    ]
+  },
+  "renderer_compatibility": {
+    "forbidden_code_points": {
+      "U+00A0": "an ASCII space, or a comma when used for thousands grouping",
+      "U+202F": "an ASCII space, or a comma when used for thousands grouping"
+    },
+    "thousands_separator": ",",
+    "value_unit_separator": " "
+  },
+  "zip": {
+    "flat": true,
+    "exactly_one_xml": true,
+    "forbidden_parts": ["__MACOSX"],
+    "forbidden_basenames": [".DS_Store"],
+    "forbidden_basename_prefixes": ["._"]
+  }
+}

@@ -61,15 +61,19 @@ Filter order matters and must not be changed.
 5. JATS writer using Pandoc and an XML template
 6. `postprocess-jats.py` — sorts and styles references, limits displayed author
    lists to three plus `<etal/>`, retains a warning-producing legacy caption
-   fallback, normalizes unsafe spacing, and applies the automated-review
-   exception
+   fallback, and normalizes unsafe spacing
 7. `gn-jats-validate` — enforces the versioned Wellcome Genome Notes importer
    profile; `gn-jats` stops with a non-zero status if this preflight fails
 
 The current publisher-specific contract is
-`profiles/wellcome-genome-notes/1.1.0.json`. Its provenance and human-readable
+`profiles/wellcome-genome-notes/1.2.0.json`. Its provenance and human-readable
 rule register are in `profiles/wellcome-genome-notes/RULES.md`. This profile is
 an additional check and does not replace ordinary JATS DTD validation.
+
+`bin/gn-jats` always uses the tracked canonical template at
+`templates/tol_jats_publishing.xml`. The old
+`~/genome_note_templates/tol_jats_publishing.xml` path is only a compatibility
+symlink for historical commands; it is not a second editable template.
 
 Run the profile and post-processor regression suite with:
 
