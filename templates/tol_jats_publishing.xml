@@ -134,7 +134,10 @@ $body$
 			</title-group>
 			<contrib-group>
 			  <contrib contrib-type="author">
-				<collab>Automated Benchmarking</collab>
+				<name>
+				  <surname>Benchmarking</surname>
+				  <given-names>Automated</given-names>
+				</name>
 				<xref ref-type="aff" rid="autoa1">1</xref>
 				<role>Referee</role>
 			  </contrib>

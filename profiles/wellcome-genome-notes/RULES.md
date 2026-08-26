@@ -1,10 +1,10 @@
 # Wellcome Open Research Genome Notes importer profile
 
-Current machine profile: `1.2.0.json`
+Current machine profile: `1.3.0.json`
 
 Profile ID: `wellcome-open-research.genome-notes`
 
-Effective date: 2026-08-13
+Effective date: 2026-08-19
 
 This is the publisher/importer contract used in addition to ordinary JATS
 Publishing 1.2 validation. A document can be valid JATS and still fail this
@@ -21,6 +21,7 @@ profile.
 | `collective-author-email` | Mike's UAT email supplied with the 2026-07-27 test request; archive a local copy when available | not locally archived |
 | `uat-feedback-2026-07-29` | Mike's UAT feedback supplied in the conversation on 2026-07-29; archive a local copy when available | not locally archived |
 | `uat-follow-up-2026-08-13` | Mike's follow-up instruction, supplied in the conversation on 2026-08-13, that the automated peer-review text cannot cross-reference the article table | not locally archived |
+| `launch-day-name-reversion-2026-08-19` | User instruction to restore the publisher-template and successful-UAT personal-name markup for Automated Benchmarking while retaining the no-table-reference rule | conversation; supported by `publisher-template` and `uat-source-xml` |
 | `uat-rendered-pdf` | `/Users/kh18/2026_Testing_the_API/Jul26PDF.pdf` | `7ed498b3bb73981a3fbcfa9ed0e3d1f05ff61c1b3ec7b10dac85fe52e7ae2d26` |
 | `uat-source-xml` | `/Users/kh18/Documents/Psyche_2026/Dysauxes_ancilla_drafted/Dysauxes_ancilla/ilDysAnci1.xml` | `8bef4a91e2ed96749556516949fc691074eac965b88b9591414cb6898ec291e4` |
 | `published-example-11-481-v1` | Wellcome Open Research article 11-481/v1 (`wellcomeopenresearch_11-481_v1.xml` and `.pdf` under `/Users/kh18/2026_Testing_the_API/`), retrieved 2026-07-29 | XML: `cdf23e458cba6afc2742a8227fd26157ab29bc5c42312f49972b2fce43e98b7e`; PDF: `d4ad441c7f14b6642e9301c85f7c4e7f2ba7e39b69f1f4ba55ee88d9af4b88e2` |
@@ -52,7 +53,8 @@ new version rather than editing a profile already used for submissions.
 | `WGN-017` | Reference display lists at most three direct author entries (`name` or `collab`). When a source has four or more authors, generation retains the first three and appends exactly one terminal `<etal/>`. Exactly three-author sources remain valid without `<etal/>`. | `reference-style`, `uat-feedback-2026-07-29` |
 | `WGN-018` | Historical profile 1.1.0 only: the automated review mentions `Table 4` as plain text, not as an `<xref>` jump link. | `uat-feedback-2026-07-29` |
 | `WGN-019` | Do not emit U+00A0 or U+202F, which rendered as `#` in UAT. Use comma thousands grouping and an ordinary ASCII space between values and units. | `uat-source-xml`, `uat-rendered-pdf`, `publisher-template` |
-| `WGN-020` | The automated reviewer is the collective `<collab>Automated Benchmarking</collab>`, its review body is non-empty, and that body contains neither table cross-reference markup nor prose referring to a table. This supersedes WGN-018 for current generation. | `uat-follow-up-2026-08-13` |
+| `WGN-020` | Historical profile 1.2.0 only: the automated reviewer is the collective `<collab>Automated Benchmarking</collab>`, its review body is non-empty, and that body contains neither table cross-reference markup nor prose referring to a table. | `uat-follow-up-2026-08-13` |
+| `WGN-021` | The automated reviewer uses the personal-name structure `<name><surname>Benchmarking</surname><given-names>Automated</given-names></name>`, its review body is non-empty, and that body contains neither table cross-reference markup nor prose referring to a table. | `launch-day-name-reversion-2026-08-19`, `publisher-template`, `uat-source-xml` |
 
 The validator also retains bibliography hygiene checks that prevent known
 reference-conversion problems before JATS generation.
@@ -87,7 +89,7 @@ four-or-more source authors are truncated correctly.
 - Image-size reduction was used to diagnose an import problem, but no general
   maximum size was supplied. The profile does not invent a limit.
 - The UAT PDF renders literal `≥` (U+2265) as `#`, but the publisher's own XML
-  template also uses literal `≥`. Profile 1.2.0 does not replace it with `>=`
+  template also uses literal `≥`. Profile 1.3.0 does not replace it with `>=`
   until the publisher confirms the preferred representation.
 - The local profile does not replace JATS DTD validation. Both checks are
   required before a production batch is submitted.
@@ -99,6 +101,7 @@ four-or-more source authors are truncated correctly.
 | `1.0.0` | 2026-07-27 | Initial profile retained as the immutable record of the successful Dysauxes UAT submission. |
 | `1.1.0` | 2026-07-29 | Added reference-author display, figure-caption structure, automated-review Table 4, and renderer-safe spacing rules from the returned UAT proof. |
 | `1.2.0` | 2026-08-13 | Changed the automated reviewer to a collective name and prohibited table references in the review body, while retaining 1.1.0 as the historical UAT contract. |
+| `1.3.0` | 2026-08-19 | Restored the publisher-template personal-name structure for Automated Benchmarking while retaining the non-empty-body and no-table-reference rules; 1.2.0 remains immutable for the prior UAT contract. |
 
 ## Versioning rule
 

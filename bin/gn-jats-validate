@@ -5,6 +5,6 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(dirname "$SCRIPT_DIR")"
-PROFILE="$REPO_ROOT/profiles/wellcome-genome-notes/1.2.0.json"
+PROFILE="$REPO_ROOT/profiles/wellcome-genome-notes/1.3.0.json"
 
 exec python3 "$REPO_ROOT/validators/wellcome_jats.py" --profile "$PROFILE" "$@"

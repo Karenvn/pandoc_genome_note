@@ -56,7 +56,8 @@ Filter order matters and must not be changed.
 1. `normalize_pandoc_inputs.lua` — rewrites BibTeX italic markers; promotes table IDs
 2. `pandoc-crossref` — resolves `@fig:` / `@tbl:` cross-references
 3. `fix-figtbl-xref.py` — converts figure/table elements to raw JATS blocks and
-   maps the leading bold caption marker to `<title>` plus explanatory `<p>`
+   maps semantic Markdown table IDs to document-order JATS targets, and maps
+   the leading bold caption marker to `<title>` plus explanatory `<p>`
 4. `--citeproc` — processes citations using BibTeX input and CSL
 5. JATS writer using Pandoc and an XML template
 6. `postprocess-jats.py` — sorts and styles references, limits displayed author
@@ -66,7 +67,7 @@ Filter order matters and must not be changed.
    profile; `gn-jats` stops with a non-zero status if this preflight fails
 
 The current publisher-specific contract is
-`profiles/wellcome-genome-notes/1.2.0.json`. Its provenance and human-readable
+`profiles/wellcome-genome-notes/1.3.0.json`. Its provenance and human-readable
 rule register are in `profiles/wellcome-genome-notes/RULES.md`. This profile is
 an additional check and does not replace ordinary JATS DTD validation.
 
@@ -123,3 +124,15 @@ Do not put bibliography citations such as `[@smith2020]` inside figure or table
 captions. Figures/tables become raw JATS before the outer cite processor runs,
 so the filter stops with a named error instead of allowing an unresolved
 citation into a submission. Put the citation in adjacent body text.
+
+## Table identifiers
+
+Use semantic source identifiers such as `{#tbl:assembly-statistics}` and
+`[@tbl:assembly-statistics]`. The JATS filter assigns `T1`, `T2`, and so on in
+document order and makes each `<xref>` point to that generated
+`<table-wrap>`. Optional tables can therefore be inserted or omitted without
+changing the semantic target of later references.
+
+Legacy identifiers matching `tbl:tableN` still convert, but the filter emits a
+migration warning. This is deliberately non-fatal for completed Genome Notes;
+new templates and fixtures must use semantic IDs.

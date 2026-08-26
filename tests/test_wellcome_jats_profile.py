@@ -15,7 +15,10 @@ LEGACY_PROFILE_PATH = REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.0.0.
 HISTORICAL_PROFILE_PATH = (
     REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.1.0.json"
 )
-PROFILE_PATH = REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.2.0.json"
+HISTORICAL_PROFILE_1_2_PATH = (
+    REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.2.0.json"
+)
+PROFILE_PATH = REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.3.0.json"
 FIXTURE_PATH = (
     REPO_ROOT
     / "tests"
@@ -24,6 +27,7 @@ FIXTURE_PATH = (
     / "minimal-valid.xml"
 )
 HISTORICAL_FIXTURE_PATH = FIXTURE_PATH.with_name("minimal-valid-1.1.0.xml")
+HISTORICAL_FIXTURE_1_2_PATH = FIXTURE_PATH.with_name("minimal-valid-1.2.0.xml")
 TEMPLATE_PATH = REPO_ROOT / "templates" / "tol_jats_publishing.xml"
 VALIDATOR_WRAPPER_PATH = REPO_ROOT / "bin" / "gn-jats-validate"
 
@@ -42,8 +46,14 @@ class ProfileValidationTests(unittest.TestCase):
         cls.historical_profile = json.loads(
             HISTORICAL_PROFILE_PATH.read_text(encoding="utf-8")
         )
+        cls.historical_profile_1_2 = json.loads(
+            HISTORICAL_PROFILE_1_2_PATH.read_text(encoding="utf-8")
+        )
         cls.valid_xml = FIXTURE_PATH.read_text(encoding="utf-8")
         cls.historical_valid_xml = HISTORICAL_FIXTURE_PATH.read_text(
+            encoding="utf-8"
+        )
+        cls.historical_valid_xml_1_2 = HISTORICAL_FIXTURE_1_2_PATH.read_text(
             encoding="utf-8"
         )
 
@@ -71,7 +81,7 @@ class ProfileValidationTests(unittest.TestCase):
             text=True,
         )
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
-        self.assertIn("v1.2.0", completed.stdout)
+        self.assertIn("v1.3.0", completed.stdout)
 
     def test_article_type_is_exact(self) -> None:
         broken = self.valid_xml.replace('article-type="other"', 'article-type="data-article"', 1)
@@ -214,20 +224,40 @@ class ProfileValidationTests(unittest.TestCase):
         )
         self.assertIn("profile-figure-caption-prose", self.error_codes(broken))
 
-    def test_automated_review_collective_name_is_required(self) -> None:
+    def test_automated_review_personal_name_is_required(self) -> None:
         broken = self.valid_xml.replace(
+            "<name><surname>Benchmarking</surname><given-names>Automated</given-names></name>",
             "<collab>Automated Benchmarking</collab>",
-            "<name><surname>Automated Benchmarking</surname></name>",
             1,
         )
         self.assertIn(
             "profile-automated-review-contributor", self.error_codes(broken)
         )
 
-    def test_automated_review_collective_name_is_exact(self) -> None:
+    def test_automated_review_surname_is_exact(self) -> None:
         broken = self.valid_xml.replace(
-            "<collab>Automated Benchmarking</collab>",
-            "<collab>Automated Benchmark</collab>",
+            "<surname>Benchmarking</surname>",
+            "<surname>Benchmark</surname>",
+            1,
+        )
+        self.assertIn(
+            "profile-automated-review-contributor", self.error_codes(broken)
+        )
+
+    def test_automated_review_given_names_are_exact(self) -> None:
+        broken = self.valid_xml.replace(
+            "<given-names>Automated</given-names>",
+            "<given-names>Automation</given-names>",
+            1,
+        )
+        self.assertIn(
+            "profile-automated-review-contributor", self.error_codes(broken)
+        )
+
+    def test_automated_review_rejects_both_personal_and_collective_names(self) -> None:
+        broken = self.valid_xml.replace(
+            "</name></contrib>",
+            "</name><collab>Automated Benchmarking</collab></contrib>",
             1,
         )
         self.assertIn(
@@ -276,12 +306,31 @@ class ProfileValidationTests(unittest.TestCase):
         self.assertIn("profile-automated-review-table-xref", codes)
         self.assertIn("profile-automated-review-table-text", codes)
 
-    def test_canonical_template_uses_collective_reviewer_without_table_reference(self) -> None:
+    def test_profile_1_2_preserves_historical_collective_reviewer_rule(self) -> None:
+        self.assertEqual(
+            self.error_codes(
+                self.historical_valid_xml_1_2, self.historical_profile_1_2
+            ),
+            set(),
+        )
+        broken = self.historical_valid_xml_1_2.replace(
+            "<collab>Automated Benchmarking</collab>",
+            "<name><surname>Benchmarking</surname><given-names>Automated</given-names></name>",
+            1,
+        )
+        self.assertIn(
+            "profile-automated-review-contributor",
+            self.error_codes(broken, self.historical_profile_1_2),
+        )
+
+    def test_canonical_template_uses_personal_reviewer_without_table_reference(self) -> None:
         template = TEMPLATE_PATH.read_text(encoding="utf-8")
         automated_review = template.split(
             '<sub-article article-type="reviewer-report" id="auto">', 1
         )[1]
-        self.assertIn("<collab>Automated Benchmarking</collab>", automated_review)
+        self.assertIn("<surname>Benchmarking</surname>", automated_review)
+        self.assertIn("<given-names>Automated</given-names>", automated_review)
+        self.assertNotIn("<collab>Automated Benchmarking</collab>", automated_review)
         self.assertNotRegex(automated_review.lower(), r"\btables?\b")
 
     def test_renderer_unsafe_spacing_characters_are_rejected(self) -> None:

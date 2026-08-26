@@ -17,10 +17,10 @@ from typing import Callable, Iterable
 from xml.etree import ElementTree as ET
 
 
-VALIDATOR_VERSION = "1.2.0"
+VALIDATOR_VERSION = "1.3.0"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PROFILE = (
-    REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.2.0.json"
+    REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.3.0.json"
 )
 XLINK_HREF = "{http://www.w3.org/1999/xlink}href"
 
@@ -697,19 +697,52 @@ def check_automated_review(
         front_stub = first_child(review, "front-stub")
         contrib_type = required_contributor["contrib_type"]
         identity_element = required_contributor["element"]
-        expected_identity = required_contributor["text"]
         contributors = [
             contrib
             for contrib in descendants(front_stub, "contrib")
             if contrib.attrib.get("contrib-type") == contrib_type
         ]
+
+        if identity_element == "name":
+            expected_surname = required_contributor["surname"]
+            expected_given_names = required_contributor["given_names"]
+
+            def has_expected_identity(contrib: ET.Element) -> bool:
+                names = direct_children(contrib, "name")
+                if len(names) != 1 or direct_children(contrib, "collab"):
+                    return False
+                surnames = direct_children(names[0], "surname")
+                given_names = direct_children(names[0], "given-names")
+                return (
+                    len(surnames) == 1
+                    and element_text(surnames[0]) == expected_surname
+                    and len(given_names) == 1
+                    and element_text(given_names[0]) == expected_given_names
+                )
+
+            identity_description = (
+                "<name><surname>"
+                f"{expected_surname}</surname><given-names>{expected_given_names}"
+                "</given-names></name> and not by a collective <collab>"
+            )
+        else:
+            expected_identity = required_contributor["text"]
+
+            def has_expected_identity(contrib: ET.Element) -> bool:
+                identities = direct_children(contrib, identity_element)
+                return (
+                    len(identities) == 1
+                    and element_text(identities[0]) == expected_identity
+                    and not direct_children(contrib, "name")
+                )
+
+            identity_description = (
+                f"<{identity_element}>{expected_identity}</{identity_element}> "
+                "and not by a personal <name>"
+            )
+
         correctly_identified = [
-            contrib
-            for contrib in contributors
-            if len(direct_children(contrib, identity_element)) == 1
-            and element_text(direct_children(contrib, identity_element)[0])
-            == expected_identity
-            and not direct_children(contrib, "name")
+            contrib for contrib in contributors if has_expected_identity(contrib)
         ]
         if len(contributors) != 1 or len(correctly_identified) != 1:
             findings.append(
@@ -718,8 +751,7 @@ def check_automated_review(
                     "profile-automated-review-contributor",
                     "Automated review must contain exactly one "
                     f'{contrib_type!r} contributor identified by '
-                    f"<{identity_element}>{expected_identity}</{identity_element}> "
-                    "and not by a personal <name>",
+                    f"{identity_description}",
                 )
             )
 

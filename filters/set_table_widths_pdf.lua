@@ -33,7 +33,7 @@ function Table(tbl)
   local id = (tbl.attr and tbl.attr.identifier) or ""
   local ncols = #tbl.colspecs
 
-  if (id == "tbl:table5" or (id == "" and ncols == 10)) and ncols == 10 then
+  if (id == "tbl:metagenome-bins" or id == "tbl:table5" or (id == "" and ncols == 10)) and ncols == 10 then
     apply_widths(tbl, {
       0.22, -- Taxon
       0.06, -- Taxid

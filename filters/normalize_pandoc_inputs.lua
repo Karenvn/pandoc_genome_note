@@ -1,5 +1,6 @@
 -- Combined pre-processing filter for Markdown -> JATS workflows.
--- 1) Promote table IDs from caption tokens like "{#tbl:table1}" to table attrs.
+-- 1) Promote table IDs from semantic caption tokens such as
+--    "{#tbl:assembly-statistics}" to table attrs.
 -- 2) Preserve BibTeX \textit{...}/\emph{...} through element_citations by
 --    rewriting to neutral markers in temporary .bib files.
 

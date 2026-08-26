@@ -54,7 +54,7 @@
     <front-stub>
       <title-group><article-title>Reviewer response for version {version}</article-title></title-group>
       <contrib-group>
-        <contrib contrib-type="author"><collab>Automated Benchmarking</collab></contrib>
+        <contrib contrib-type="author"><name><surname>Benchmarking</surname><given-names>Automated</given-names></name></contrib>
       </contrib-group>
       <custom-meta-group>
         <custom-meta><meta-name>recommendation</meta-name><meta-value>approved</meta-value></custom-meta>

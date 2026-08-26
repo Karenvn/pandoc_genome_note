@@ -14,6 +14,7 @@ objects.
 import json
 from html import escape as escape_xml
 import re
+import sys
 from panflute import *  # Figure, Table, Cite, etc.
 from panflute.elements import from_json
 
@@ -227,58 +228,102 @@ def figure_caption_to_jats(caption, doc, figure_number):
 
 
 # ------------------------------------------------------------------
-# prepare pass – rename ids so later code & writer see short forms ----
+# prepare pass – map source ids to document-order JATS ids ------------
 # ------------------------------------------------------------------
 
 fig_rx = re.compile(r'fig[\-:].*?(\d+)')
-tbl_rx = re.compile(r'tbl[\-:].*?(\d+)')
+legacy_table_id_rx = re.compile(r'tbl:table\d+$', re.IGNORECASE)
+
+# Populated for each document in ``prepare``. Markdown identifiers remain
+# semantic (for example ``tbl:ebp-summary``); the compact JATS ids are an
+# output concern and are assigned from document order.
+reference_targets = {}
+
+
+def _register_target(source_id, target_id, kind):
+    if not source_id:
+        return
+    if source_id in reference_targets:
+        print(
+            f'warning: duplicate {kind} identifier {source_id!r}; '
+            f'cross-references will use {reference_targets[source_id]}',
+            file=sys.stderr,
+        )
+        return
+    reference_targets[source_id] = target_id
+
+    if kind == 'table' and legacy_table_id_rx.fullmatch(source_id):
+        print(
+            f'warning: legacy table identifier {source_id!r}; use a stable '
+            'semantic identifier such as "tbl:assembly-statistics". '
+            'Conversion will continue for compatibility.',
+            file=sys.stderr,
+        )
 
 
 def prepare(doc):
+    reference_targets.clear()
+    table_number = 0
+
     def rename(elem, _):
+        nonlocal table_number
+
+        if isinstance(elem, Table):
+            table_number += 1
+            source_id = elem.identifier or ''
+            target_id = f'T{table_number}'
+            _register_target(source_id, target_id, 'table')
+            elem.identifier = target_id
+            return
+
         if hasattr(elem, 'identifier') and elem.identifier:
+            source_id = elem.identifier
             m = fig_rx.match(elem.identifier)
             if m:
-                elem.identifier = f"f{m.group(1)}"
-                return
-            m = tbl_rx.match(elem.identifier)
-            if m:
-                elem.identifier = f"T{m.group(1)}"
-    doc.walk(rename)
+                target_id = f"f{m.group(1)}"
+                _register_target(source_id, target_id, 'figure')
+                elem.identifier = target_id
+
+    # Walk body blocks only. pandoc-crossref adds a metadata template that
+    # itself contains a Table node; counting metadata would shift every JATS
+    # table target by one.
+    for block in doc.content:
+        block.walk(rename, doc)
 
 # ------------------------------------------------------------------
 # main action pass --------------------------------------------------
 # ------------------------------------------------------------------
 
-tbl_counter = 0  # global so Table branch can number sequentially
+def _xref_inline(target_id, display_text):
+    ref_type = 'fig' if target_id.startswith('f') else 'table'
+    fallback_label = 'Figure' if ref_type == 'fig' else 'Table'
+    fallback_text = f'{fallback_label} {target_id[1:]}'
+    text = (display_text or fallback_text).replace('\u00a0', ' ')
+    return RawInline(
+        f'<xref ref-type="{ref_type}" rid="{target_id}">'
+        f'{escape_xml(text)}</xref>',
+        format='jats',
+    )
+
 
 def action(elem, doc):
     # 1) Cite-based figure/table references ---------------------------------
     if isinstance(elem, Cite):
         out = []
         for citation in elem.citations:
-            m = re.match(r'^(fig|tbl)[\-:](.*)', citation.id)
-            if not m:
+            target_id = reference_targets.get(citation.id)
+            if not target_id:
                 continue
-            kind, rest = m.groups()
-            num = re.search(r'\d+', rest)
-            if not num:
-                continue
-            idx = num.group()
-            ref_type = 'fig' if kind == 'fig' else 'table'
-            rid = f"{'f' if kind=='fig' else 'T'}{idx}"
-            text = f"{'Figure' if kind=='fig' else 'Table'} {idx}"
-            out.append(RawInline(f'<xref ref-type="{ref_type}" rid="{rid}">{text}</xref>',
-                                  format='jats'))
+            out.append(_xref_inline(target_id, ''))
         if out:
             return out
 
     # 2) @ref links ----------------------------------------------------------
     if isinstance(elem, Link) and elem.url.startswith('#'):
         target = elem.url[1:]
-        if target.startswith('fig') or target.startswith('tbl'):
-            fake = Citation(prefix='', id=target, suffix='')
-            return action(Cite(citations=[fake]), doc)
+        target_id = reference_targets.get(target)
+        if target_id:
+            return _xref_inline(target_id, stringify(elem).strip())
 
     # 3) Figure objects -------------------------------------------------------
     if isinstance(elem, Figure):
