@@ -1,10 +1,10 @@
 # Wellcome Open Research Genome Notes importer profile
 
-Current machine profile: `1.3.0.json`
+Current machine profile: `1.4.3.json`
 
 Profile ID: `wellcome-open-research.genome-notes`
 
-Effective date: 2026-08-19
+Effective date: 2026-09-16
 
 This is the publisher/importer contract used in addition to ordinary JATS
 Publishing 1.2 validation. A document can be valid JATS and still fail this
@@ -22,6 +22,15 @@ profile.
 | `uat-feedback-2026-07-29` | Mike's UAT feedback supplied in the conversation on 2026-07-29; archive a local copy when available | not locally archived |
 | `uat-follow-up-2026-08-13` | Mike's follow-up instruction, supplied in the conversation on 2026-08-13, that the automated peer-review text cannot cross-reference the article table | not locally archived |
 | `launch-day-name-reversion-2026-08-19` | User instruction to restore the publisher-template and successful-UAT personal-name markup for Automated Benchmarking while retaining the no-table-reference rule | conversation; supported by `publisher-template` and `uat-source-xml` |
+| `production-submitter-and-benchmarking-2026-08-31` | Wellcome Open Research production endpoint/authentication instruction plus Mark Blaxter's agreed Automated Benchmarking wording and competing-interests statement, supplied by the user on 2026-08-31 | conversation |
+| `production-image-pair-2026-09-01` | User confirmation that every submitted figure must be packaged in both GIF and TIFF formats | conversation; confirmed by all locally archived UAT/API submission ZIPs |
+| `production-gateway-area-2026-09-01` | User instruction that the top-level `treeoflife` gateway is supplemented by a human-readable project gateway-area comment for WOR's manual production routing | conversation; existing Darwin Tree of Life comment in the submission template |
+| `production-review-label-2026-09-03` | User instruction to identify the automatically generated report explicitly as the Automated Benchmarking peer-review report, so it cannot be mistaken for the Genome Note if WOR also renders the footnote on the main article page | conversation; observed production rendering of article 11-568/v1 |
+| `busco-single-copy-gate-2026-09-03` | User instruction, following review of the EBP standard, that Automated Benchmarking applies the complete-and-single-copy BUSCO threshold (`S > 90%`); complete and duplicated BUSCOs remain reported, with no independent threshold on `D` | conversation; EBP Assembly Standards v7 |
+| `reference-only-busco-2026-09-04` | User instruction that Automated Benchmarking assesses and reports BUSCO only for the assembly proposed as the reference genome; the other haplotype does not affect the decision. The EBP Q component remains the haplotype 1 or primary-assembly QV, while Merqury k-mer completeness uses the combined value. | conversation |
+| `plantae-complete-busco-gate-2026-09-08` | User instruction that Automated Benchmarking must use total complete BUSCOs (`C > 90%`) for anything in Plantae, because complete-and-single-copy BUSCOs are not a suitable universal plant benchmark. The plant-specific report wording changes only the decision sentence; C, S, and D remain reported. | conversation; demonstrated by polyploid plant assemblies |
+| `production-api-country-validation-2026-09-14` | The production importer rejected *Euchloe insularis* with HTTP 400 and `Field countryCode is required` when one affiliation lacked a country element. | submission receipt for `ilEucInsu1` dated 2026-09-14 |
+| `ebp-kmer-completeness-gate-2026-09-16` | User instruction that Automated Benchmarking must require *k*-mer completeness greater than 90% for plants and other taxa, using the combined-assembly value whenever two or more haplotypes are reported. | conversation; EBP Assembly Standards |
 | `uat-rendered-pdf` | `/Users/kh18/2026_Testing_the_API/Jul26PDF.pdf` | `7ed498b3bb73981a3fbcfa9ed0e3d1f05ff61c1b3ec7b10dac85fe52e7ae2d26` |
 | `uat-source-xml` | `/Users/kh18/Documents/Psyche_2026/Dysauxes_ancilla_drafted/Dysauxes_ancilla/ilDysAnci1.xml` | `8bef4a91e2ed96749556516949fc691074eac965b88b9591414cb6898ec291e4` |
 | `published-example-11-481-v1` | Wellcome Open Research article 11-481/v1 (`wellcomeopenresearch_11-481_v1.xml` and `.pdf` under `/Users/kh18/2026_Testing_the_API/`), retrieved 2026-07-29 | XML: `cdf23e458cba6afc2742a8227fd26157ab29bc5c42312f49972b2fce43e98b7e`; PDF: `d4ad441c7f14b6642e9301c85f7c4e7f2ba7e39b69f1f4ba55ee88d9af4b88e2` |
@@ -43,7 +52,7 @@ new version rather than editing a profile already used for submissions.
 | `WGN-007` | `surname`, `given-names`, `collab`, and `email` values contain no physical line break. | `collective-author-email` |
 | `WGN-008` | Every author contributor contains either a personal `name` or a `collab`, but not both. | `publisher-template`, `reference-style` |
 | `WGN-009` | CRediT roles use `<role content-type="http://credit.niso.org/">` and an approved exact display term. | `publisher-feedback` |
-| `WGN-010` | Country attributes are two uppercase letters; `UK` is rejected and `GB` is used for the United Kingdom. | `api-correspondence` |
+| `WGN-010` | Every affiliation has a country element whose country attribute is two uppercase letters; `UK` is rejected and `GB` is used for the United Kingdom. | `api-correspondence`, `production-api-country-validation-2026-09-14` |
 | `WGN-011` | The artificial `Main body` wrapper is absent. Section elements are at most two levels deep; level-three headings are styled paragraphs. | `publisher-feedback`, `api-correspondence` |
 | `WGN-012` | Reference IDs are ordered `pmid`, `doi`, `pmcid`; corporate authors use `collab`, not `string-name`; DOI links are represented as `pub-id`. | `publisher-feedback`, `reference-style` |
 | `WGN-013` | Every graphic has a unique ID and a local `xlink:href`; table column-width hints are absent. | `api-correspondence` |
@@ -55,9 +64,49 @@ new version rather than editing a profile already used for submissions.
 | `WGN-019` | Do not emit U+00A0 or U+202F, which rendered as `#` in UAT. Use comma thousands grouping and an ordinary ASCII space between values and units. | `uat-source-xml`, `uat-rendered-pdf`, `publisher-template` |
 | `WGN-020` | Historical profile 1.2.0 only: the automated reviewer is the collective `<collab>Automated Benchmarking</collab>`, its review body is non-empty, and that body contains neither table cross-reference markup nor prose referring to a table. | `uat-follow-up-2026-08-13` |
 | `WGN-021` | The automated reviewer uses the personal-name structure `<name><surname>Benchmarking</surname><given-names>Automated</given-names></name>`, its review body is non-empty, and that body contains neither table cross-reference markup nor prose referring to a table. | `launch-day-name-reversion-2026-08-19`, `publisher-template`, `uat-source-xml` |
+| `WGN-022` | The submission contributor is the shared identity `<surname>Sanger</surname><given-names>Tree of Life Team</given-names>` with `tol-genome-note@sanger.ac.uk`. | `production-submitter-and-benchmarking-2026-08-31` |
+| `WGN-023` | The automated report contains the agreed opening and decision paragraphs exactly, carries the Tree of Life competing-interests statement explicitly identifying it as the Automated Benchmarking peer-review report, and contains no external linkout or Zenodo reference. | `production-submitter-and-benchmarking-2026-08-31`, `production-review-label-2026-09-03` |
+| `WGN-024` | Every locally referenced figure is a GIF and the flat submission ZIP also contains a matching TIFF file with the same filename stem. | `production-image-pair-2026-09-01` |
+| `WGN-025` | The `gateway=treeoflife` custom metadata contains exactly one non-empty `Gateway area` XML comment; batch generation requires an explicit area and records it in the batch results, receipt and tracker. | `production-gateway-area-2026-09-01` |
+| `WGN-026` | Automated Benchmarking requires reported *k*-mer completeness greater than 90% for all taxa. Where two or more haplotype assemblies are reported, the combined-assembly value is mandatory. The report and JSON evidence record the value used. | `ebp-kmer-completeness-gate-2026-09-16` |
 
 The validator also retains bibliography hygiene checks that prevent known
 reference-conversion problems before JATS generation.
+
+## Automated benchmarking workflow policy
+
+Effective 2026-09-04, the batch workflow applies the BUSCO check only to the
+assembly proposed as the reference genome. For phased assemblies, it resolves
+that assembly by matching `assembly_name` to exactly one haplotype assembly
+name and stops rather than assuming haplotype 1 if the mapping is unclear. The
+other haplotype's BUSCO result is not used for the decision or repeated in the
+Automated Benchmarking report.
+
+For Plantae, the reference assembly passes when total complete BUSCOs are
+greater than 90% (`C > 90%`). Single-copy and duplicated components remain in
+the report but do not determine the plant decision. Other taxa retain the
+complete-and-single-copy gate (`S > 90%`). Neither path applies an independent
+pass/fail threshold to `D`. Plantae is recognised from NCBI kingdom taxid 33090
+or an exact `Plantae`/`Viridiplantae` kingdom or lineage token; contexts without
+plant evidence fall back to the non-plant rule. The EBP Q component continues
+to use the reference assembly's QV. For all taxa, *k*-mer completeness must be
+greater than 90%; the combined Merqury value is mandatory when two or more
+haplotype assemblies are reported. These are algorithm and report-wording rules in
+`workflow/batch.py`, not additional JATS importer constraints in the versioned
+JSON profile. Genome Notes for all taxa, including plants, print
+`S > 90%; D < 5%` in the manuscript EBP summary table. The plant-specific
+`C > 90%` criterion applies only to Automated Benchmarking; manuscript table
+wording does not control that evaluation.
+
+Effective 2026-09-13, Automated Benchmarking reports the BUSCO software version
+and lineage dataset for the selected reference-assembly scores for all taxa.
+These fields are also included in the JSON evidence. Use assembly-specific
+metadata; unprefixed fields may fill gaps for haplotype 1 or primary assemblies,
+but never for another haplotype. Do not substitute ALG datasets or the local
+software table's version list. Overrides carry their own `lineage` and `version`.
+Missing metadata is displayed as `not reported`; it does not create a new
+pass/fail condition. This metadata addition does not change any benchmark
+threshold: plants still use `C > 90%`, and other taxa still use `S > 90%`.
 
 ### Source authoring convention for WGN-016
 
@@ -82,14 +131,14 @@ four-or-more source authors are truncated correctly.
 
 ## Deliberately unresolved or non-rules
 
-- A 2025 email says TIFF files were removed because they were not needed, but
-  the successful 2026 UAT package included TIFF files. Profile 1.0.0 therefore
-  permits TIFF files and does not require them. This can be tightened only on
-  explicit current publisher instruction.
+- A 2025 email said TIFF files were not needed, but every locally archived 2026
+  UAT/API submission ZIP includes paired GIF and TIFF files. The explicit
+  2026-09-01 production instruction now requires the pair in profile 1.4.0;
+  historical profiles retain their earlier behaviour.
 - Image-size reduction was used to diagnose an import problem, but no general
   maximum size was supplied. The profile does not invent a limit.
 - The UAT PDF renders literal `≥` (U+2265) as `#`, but the publisher's own XML
-  template also uses literal `≥`. Profile 1.3.0 does not replace it with `>=`
+  template also uses literal `≥`. Profile 1.4.0 does not replace it with `>=`
   until the publisher confirms the preferred representation.
 - The local profile does not replace JATS DTD validation. Both checks are
   required before a production batch is submitted.
@@ -102,6 +151,10 @@ four-or-more source authors are truncated correctly.
 | `1.1.0` | 2026-07-29 | Added reference-author display, figure-caption structure, automated-review Table 4, and renderer-safe spacing rules from the returned UAT proof. |
 | `1.2.0` | 2026-08-13 | Changed the automated reviewer to a collective name and prohibited table references in the review body, while retaining 1.1.0 as the historical UAT contract. |
 | `1.3.0` | 2026-08-19 | Restored the publisher-template personal-name structure for Automated Benchmarking while retaining the non-empty-body and no-table-reference rules; 1.2.0 remains immutable for the prior UAT contract. |
+| `1.4.0` | 2026-08-31 | Changed the submitter to the shared Tree of Life Team identity and enforced the agreed benchmark wording, competing interests, absence of Zenodo/external linkouts, paired GIF/TIFF packaging, and an explicit project gateway-area comment. |
+| `1.4.1` | 2026-09-03 | Clarified that the competing-interests statement refers specifically to the Automated Benchmarking peer-review report, following production rendering that also surfaced the footnote on the main article page. |
+| `1.4.2` | 2026-09-04 | Restricted the Automated Benchmarking BUSCO decision and prose to the assembly proposed as the reference genome, while retaining reference-assembly QV for EBP and combined *k*-mer completeness for Merqury. |
+| `1.4.3` | 2026-09-16 | Added *k*-mer completeness greater than 90% as a fourth Automated Benchmarking gate for all taxa, requiring the combined value for multiple haplotypes. |
 
 ## Versioning rule
 

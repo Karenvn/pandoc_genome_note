@@ -1,0 +1,15 @@
+[api]
+endpoint = "https://wellcomeopenresearch.org/api/article-import"
+username = "tol-genome-note@sanger.ac.uk"
+password_env = "WOR_API_PASSWORD"
+timeout_seconds = 180
+
+[validation]
+dtd_endpoint = "https://jats-validator.hubmed.org/dtd/"
+timeout_seconds = 180
+
+[tracker]
+enabled = true
+spreadsheet_title = "_ToL Genome Note Editor - master tracker and records"
+worksheet_title = "WOR API submissions"
+credentials_env = "GOOGLE_SERVICE_ACCOUNT_JSON"

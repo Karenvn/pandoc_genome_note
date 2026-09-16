@@ -28,8 +28,8 @@
 <contrib-group>
 <contrib contrib-type="submitter">
 <name>
-<surname>van Niekerk</surname>
-<given-names>Karen</given-names>
+<surname>Sanger</surname>
+<given-names>Tree of Life Team</given-names>
 </name>
 <email>tol-genome-note@sanger.ac.uk</email>
 </contrib>
@@ -112,7 +112,7 @@ $endfor$
             <custom-meta-group>
 				<custom-meta>
 					<meta-name>gateway</meta-name>
-					<meta-value>treeoflife</meta-value> <!-- Gateway area:  Darwin Tree of Life -->
+					<meta-value>treeoflife</meta-value> <!-- Gateway area: $gateway_area$ -->
 				</custom-meta>
 				<custom-meta>
 					<meta-name>articletype</meta-name>
@@ -150,7 +150,7 @@ $body$
 			</contrib-group>
 			<author-notes>
 			  <fn fn-type="conflict">
-				<p>No competing interests were disclosed.</p>
+				<p><!-- GN_AUTOMATED_BENCHMARKING_CONFLICT --></p>
 			  </fn>
 			</author-notes>
 			<pub-date pub-type="epub">
@@ -176,9 +176,7 @@ $body$
 			</custom-meta-group>
 		  </front-stub>
 		  <body>
-			<p>Automated benchmarking refers to genome completeness metrics supplied by the Tree of Life programme at the Wellcome Sanger Institute,
-			  which includes genome contiguity, base accuracy, functional completeness (including BUSCO scoring) and chromosome status.
-			</p>
+			<!-- GN_AUTOMATED_BENCHMARKING_BODY -->
 		  </body>
 		</sub-article>
 </article>

@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Build, validate, optionally submit, and track a folder of Genome Notes.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(dirname "$SCRIPT_DIR")"
+
+exec python3 "$REPO_ROOT/workflow/batch.py" "$@"

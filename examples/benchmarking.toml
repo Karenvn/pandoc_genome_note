@@ -1,0 +1,24 @@
+# Optional per-note overrides. Normal generated Genome Notes should not need
+# this file because these values are read from PRJEB..._context.json.
+[benchmarking]
+species = "Acompsia subpunctella"
+tolid = "ilAcoSubp1"
+study_accession = "PRJEB96678"
+run_accessions = ["ERR15499529", "ERR15500488"]
+assembly_accessions = ["GCA_976986875.1", "GCA_976986855.1"]
+ebp_metric = "7.C.Q69"
+ebp_standard = "6.C.Q40"
+ebp_subject = "Haplotype 1"
+# For two or more haplotypes, supply the combined-assembly value.
+kmer_completeness = 99.6
+kmer_subject = "The combined haplotype assemblies"
+
+[[benchmarking.busco]]
+label = "Haplotype 1"
+complete = 99.5
+single_copy = 99.0
+duplicated = 0.5
+# Supply the actual dataset and BUSCO software version for the overridden
+# reference-assembly scores. Do not add the other haplotype as a second table.
+lineage = "lepidoptera_odb10"
+version = "5.7.1"

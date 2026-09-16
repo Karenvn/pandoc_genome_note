@@ -134,6 +134,56 @@ class ReferenceAuthorTests(unittest.TestCase):
         self.assertEqual(run_postprocessor(once), once)
 
 
+class ReferenceLinkPunctuationTests(unittest.TestCase):
+    def test_terminal_year_before_uri_gets_stop_after_link_conversion(self) -> None:
+        source = (
+            '<article xmlns:xlink="http://www.w3.org/1999/xlink">'
+            "<back><ref-list><title>References</title>"
+            '<ref id="source-ref"><element-citation>'
+            '<person-group person-group-type="author"><name>'
+            "<surname>Gurney</surname></name></person-group>"
+            "<article-title>Weevils: Apionidae</article-title>"
+            "<year>2025</year>"
+            '<uri xlink:href="https://example.org/weevils">'
+            "https://example.org/weevils</uri>"
+            "</element-citation></ref></ref-list></back></article>"
+        )
+
+        output = run_postprocessor(source)
+
+        self.assertIn(
+            '</year>. <ext-link ext-link-type="uri" '
+            'xlink:href="https://example.org/weevils">Reference Source</ext-link>',
+            output,
+        )
+        self.assertEqual(run_postprocessor(output), output)
+
+    def test_journal_year_volume_and_relocated_link_are_preserved(self) -> None:
+        source = (
+            '<article xmlns:xlink="http://www.w3.org/1999/xlink">'
+            "<back><ref-list><title>References</title>"
+            '<ref id="journal-ref">'
+            '<element-citation publication-type="article-journal">'
+            '<person-group person-group-type="author"><name>'
+            "<surname>Howard</surname></name></person-group>"
+            "<article-title>Protocols</article-title><source>GigaScience</source>"
+            "<year>2025</year><volume>14</volume><fpage>giaf119</fpage>"
+            '<uri xlink:href="https://example.org/article">'
+            "https://example.org/article</uri>"
+            "</element-citation></ref></ref-list></back></article>"
+        )
+
+        output = run_postprocessor(source)
+
+        self.assertIn(
+            "</year>; <volume>14</volume>: <fpage>giaf119</fpage>. "
+            '<ext-link ext-link-type="uri" '
+            'xlink:href="https://example.org/article">Reference Source</ext-link>',
+            output,
+        )
+        self.assertEqual(run_postprocessor(output), output)
+
+
 class FigureCaptionTests(unittest.TestCase):
     def process_figure(self, caption: str) -> str:
         return run_postprocessor(

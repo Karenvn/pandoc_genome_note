@@ -1,0 +1,4 @@
+# Copy this file to the root of a submission batch as wor-batch.toml.
+# Keep one WOR gateway area per batch so production routing is unambiguous.
+[submission]
+gateway_area = "Project Psyche"

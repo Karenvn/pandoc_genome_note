@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 
@@ -18,7 +20,19 @@ HISTORICAL_PROFILE_PATH = (
 HISTORICAL_PROFILE_1_2_PATH = (
     REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.2.0.json"
 )
-PROFILE_PATH = REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.3.0.json"
+HISTORICAL_PROFILE_1_3_PATH = (
+    REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.3.0.json"
+)
+HISTORICAL_PROFILE_1_4_PATH = (
+    REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.4.0.json"
+)
+HISTORICAL_PROFILE_1_4_1_PATH = (
+    REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.4.1.json"
+)
+HISTORICAL_PROFILE_1_4_2_PATH = (
+    REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.4.2.json"
+)
+PROFILE_PATH = REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.4.3.json"
 FIXTURE_PATH = (
     REPO_ROOT
     / "tests"
@@ -28,6 +42,10 @@ FIXTURE_PATH = (
 )
 HISTORICAL_FIXTURE_PATH = FIXTURE_PATH.with_name("minimal-valid-1.1.0.xml")
 HISTORICAL_FIXTURE_1_2_PATH = FIXTURE_PATH.with_name("minimal-valid-1.2.0.xml")
+HISTORICAL_FIXTURE_1_3_PATH = FIXTURE_PATH.with_name("minimal-valid-1.3.0.xml")
+HISTORICAL_FIXTURE_1_4_PATH = FIXTURE_PATH.with_name("minimal-valid-1.4.0.xml")
+HISTORICAL_FIXTURE_1_4_1_PATH = FIXTURE_PATH.with_name("minimal-valid-1.4.1.xml")
+HISTORICAL_FIXTURE_1_4_2_PATH = FIXTURE_PATH.with_name("minimal-valid-1.4.2.xml")
 TEMPLATE_PATH = REPO_ROOT / "templates" / "tol_jats_publishing.xml"
 VALIDATOR_WRAPPER_PATH = REPO_ROOT / "bin" / "gn-jats-validate"
 
@@ -49,11 +67,35 @@ class ProfileValidationTests(unittest.TestCase):
         cls.historical_profile_1_2 = json.loads(
             HISTORICAL_PROFILE_1_2_PATH.read_text(encoding="utf-8")
         )
+        cls.historical_profile_1_3 = json.loads(
+            HISTORICAL_PROFILE_1_3_PATH.read_text(encoding="utf-8")
+        )
+        cls.historical_profile_1_4 = json.loads(
+            HISTORICAL_PROFILE_1_4_PATH.read_text(encoding="utf-8")
+        )
+        cls.historical_profile_1_4_1 = json.loads(
+            HISTORICAL_PROFILE_1_4_1_PATH.read_text(encoding="utf-8")
+        )
+        cls.historical_profile_1_4_2 = json.loads(
+            HISTORICAL_PROFILE_1_4_2_PATH.read_text(encoding="utf-8")
+        )
         cls.valid_xml = FIXTURE_PATH.read_text(encoding="utf-8")
         cls.historical_valid_xml = HISTORICAL_FIXTURE_PATH.read_text(
             encoding="utf-8"
         )
         cls.historical_valid_xml_1_2 = HISTORICAL_FIXTURE_1_2_PATH.read_text(
+            encoding="utf-8"
+        )
+        cls.historical_valid_xml_1_3 = HISTORICAL_FIXTURE_1_3_PATH.read_text(
+            encoding="utf-8"
+        )
+        cls.historical_valid_xml_1_4 = HISTORICAL_FIXTURE_1_4_PATH.read_text(
+            encoding="utf-8"
+        )
+        cls.historical_valid_xml_1_4_1 = HISTORICAL_FIXTURE_1_4_1_PATH.read_text(
+            encoding="utf-8"
+        )
+        cls.historical_valid_xml_1_4_2 = HISTORICAL_FIXTURE_1_4_2_PATH.read_text(
             encoding="utf-8"
         )
 
@@ -70,8 +112,46 @@ class ProfileValidationTests(unittest.TestCase):
             if finding.severity == "ERROR"
         }
 
+    def zip_error_codes(self, entries: dict[str, bytes]) -> set[str]:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            xml_path = root / "article.xml"
+            zip_path = root / "article.zip"
+            xml_path.write_text(self.valid_xml, encoding="utf-8")
+            with zipfile.ZipFile(zip_path, "w") as archive:
+                archive.writestr("article.xml", self.valid_xml.encode("utf-8"))
+                for name, content in entries.items():
+                    archive.writestr(name, content)
+            findings = []
+            validator.check_zip_rules(
+                zip_path,
+                xml_path,
+                ["figure1.gif"],
+                self.profile,
+                findings,
+            )
+            return {
+                finding.code
+                for finding in findings
+                if finding.severity == "ERROR"
+            }
+
     def test_known_good_fixture_passes(self) -> None:
         self.assertEqual(self.error_codes(self.valid_xml), set())
+
+    def test_submission_zip_accepts_matching_gif_and_tiff(self) -> None:
+        self.assertEqual(
+            self.zip_error_codes(
+                {"figure1.gif": b"GIF89a", "figure1.tif": b"II*\x00"}
+            ),
+            set(),
+        )
+
+    def test_submission_zip_requires_matching_tiff(self) -> None:
+        self.assertIn(
+            "graphic-tiff-missing",
+            self.zip_error_codes({"figure1.gif": b"GIF89a"}),
+        )
 
     def test_validator_wrapper_uses_current_profile(self) -> None:
         completed = subprocess.run(
@@ -81,7 +161,23 @@ class ProfileValidationTests(unittest.TestCase):
             text=True,
         )
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
-        self.assertIn("v1.3.0", completed.stdout)
+        self.assertIn("v1.4.3", completed.stdout)
+
+    def test_submitter_is_shared_team_identity(self) -> None:
+        broken = self.valid_xml.replace(
+            "<surname>Sanger</surname><given-names>Tree of Life Team</given-names>",
+            "<surname>van Niekerk</surname><given-names>Karen</given-names>",
+            1,
+        )
+        self.assertIn("profile-submitter", self.error_codes(broken))
+
+    def test_gateway_area_comment_is_required(self) -> None:
+        broken = self.valid_xml.replace(
+            "<!-- Gateway area: Example Project -->",
+            "",
+            1,
+        )
+        self.assertIn("profile-gateway-area", self.error_codes(broken))
 
     def test_article_type_is_exact(self) -> None:
         broken = self.valid_xml.replace('article-type="other"', 'article-type="data-article"', 1)
@@ -105,10 +201,59 @@ class ProfileValidationTests(unittest.TestCase):
         )
         self.assertIn("profile-credit-markup", self.error_codes(broken))
 
+    def test_every_affiliation_requires_a_country_code(self) -> None:
+        broken = self.valid_xml.replace('<country country="GB"/>', "", 1)
+        self.assertIn(
+            "profile-affiliation-country-missing", self.error_codes(broken)
+        )
+
+    def test_plain_text_funding_statement_is_accepted(self) -> None:
+        funding = (
+            "<funding-group>"
+            "<funding-statement>Supported by grant ABC-123.</funding-statement>"
+            "<funding-statement><italic>The funders had no role in study design, "
+            "data collection and analysis, decision to publish, or preparation "
+            "of the manuscript.</italic></funding-statement>"
+            "</funding-group>"
+        )
+        xml_text = self.valid_xml.replace(
+            "      <custom-meta-group>", f"      {funding}\n      <custom-meta-group>", 1
+        )
+        self.assertNotIn(
+            "profile-funding-statement-formatting", self.error_codes(xml_text)
+        )
+
+    def test_italic_in_author_funding_statement_is_rejected(self) -> None:
+        funding = (
+            "<funding-group><funding-statement>Supported by "
+            "<italic>Project Example</italic> (ABC-123)."
+            "</funding-statement></funding-group>"
+        )
+        broken = self.valid_xml.replace(
+            "      <custom-meta-group>", f"      {funding}\n      <custom-meta-group>", 1
+        )
+        self.assertIn(
+            "profile-funding-statement-formatting", self.error_codes(broken)
+        )
+
+    def test_link_in_author_funding_statement_is_rejected(self) -> None:
+        funding = (
+            "<funding-group><funding-statement>Supported by grant ABC-123 "
+            "(<ext-link xlink:href=\"https://doi.org/10.1234/example\">"
+            "doi: 10.1234/example</ext-link>)."
+            "</funding-statement></funding-group>"
+        )
+        broken = self.valid_xml.replace(
+            "      <custom-meta-group>", f"      {funding}\n      <custom-meta-group>", 1
+        )
+        self.assertIn(
+            "profile-funding-statement-formatting", self.error_codes(broken)
+        )
+
     def test_main_body_wrapper_is_rejected(self) -> None:
         broken = self.valid_xml.replace(
-            "<body>\n    <sec id=\"species-taxonomy\">",
-            '<body>\n    <sec id="main-body"><title>Main body</title></sec>\n    <sec id="species-taxonomy">',
+            "<body>\n    <fig id=\"f1\">",
+            '<body>\n    <sec id="main-body"><title>Main body</title></sec>\n    <fig id="f1">',
             1,
         )
         self.assertIn("profile-main-body-wrapper", self.error_codes(broken))
@@ -265,17 +410,19 @@ class ProfileValidationTests(unittest.TestCase):
         )
 
     def test_automated_review_body_must_not_be_empty(self) -> None:
-        broken = self.valid_xml.replace(
-            "<body><p>Automated benchmarking assesses genome completeness, contiguity, base accuracy, functional completeness and chromosome status.</p></body>",
-            "<body><p></p></body>",
-            1,
+        broken = re.sub(
+            r'(<sub-article article-type="reviewer-report" id="auto">.*?<front-stub>.*?</front-stub>)\s*<body>.*?</body>',
+            r"\1<body><p></p></body>",
+            self.valid_xml,
+            count=1,
+            flags=re.S,
         )
         self.assertIn("profile-automated-review-body", self.error_codes(broken))
 
     def test_automated_review_table_xref_is_rejected(self) -> None:
         broken = self.valid_xml.replace(
-            "chromosome status.",
-            'chromosome status. <xref rid="T5" ref-type="table">Table 5</xref>.',
+            "stated threshold.",
+            'stated threshold. <xref rid="T5" ref-type="table">Table 5</xref>.',
             1,
         )
         codes = self.error_codes(broken)
@@ -284,8 +431,8 @@ class ProfileValidationTests(unittest.TestCase):
 
     def test_automated_review_plain_table_reference_is_rejected(self) -> None:
         broken = self.valid_xml.replace(
-            "chromosome status.",
-            "chromosome status. Results are reported in the table above.",
+            "stated threshold.",
+            "stated threshold. Results are reported in the table above.",
             1,
         )
         codes = self.error_codes(broken)
@@ -323,7 +470,61 @@ class ProfileValidationTests(unittest.TestCase):
             self.error_codes(broken, self.historical_profile_1_2),
         )
 
-    def test_canonical_template_uses_personal_reviewer_without_table_reference(self) -> None:
+    def test_profile_1_3_preserves_historical_personal_submitter(self) -> None:
+        self.assertEqual(
+            self.error_codes(
+                self.historical_valid_xml_1_3, self.historical_profile_1_3
+            ),
+            set(),
+        )
+
+    def test_profile_1_4_preserves_published_competing_interests_wording(self) -> None:
+        self.assertEqual(
+            self.error_codes(
+                self.historical_valid_xml_1_4, self.historical_profile_1_4
+            ),
+            set(),
+        )
+
+    def test_profile_1_4_2_preserves_historical_three_check_wording(self) -> None:
+        self.assertEqual(
+            self.error_codes(
+                self.historical_valid_xml_1_4_2,
+                self.historical_profile_1_4_2,
+            ),
+            set(),
+        )
+
+    def test_agreed_automated_review_wording_is_required(self) -> None:
+        broken = self.valid_xml.replace(
+            "Automated Benchmarking has been used",
+            "Automated Benchmarking was used",
+            1,
+        )
+        self.assertIn("profile-automated-review-wording", self.error_codes(broken))
+
+    def test_automated_review_competing_interests_are_exact(self) -> None:
+        broken = self.valid_xml.replace(
+            "This Automated Benchmarking peer-review report was generated automatically and relies on analyses performed by the Tree of Life programme, which also produced the Genome Note under review.",
+            "No competing interests were disclosed.",
+            1,
+        )
+        self.assertIn(
+            "profile-automated-review-competing-interests",
+            self.error_codes(broken),
+        )
+
+    def test_automated_review_zenodo_linkout_is_rejected(self) -> None:
+        broken = self.valid_xml.replace(
+            "public accession records.",
+            'public accession records. <ext-link xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="https://doi.org/10.5281/zenodo.1">Zenodo</ext-link>.',
+            1,
+        )
+        codes = self.error_codes(broken)
+        self.assertIn("profile-automated-review-linkout", codes)
+        self.assertIn("profile-automated-review-forbidden-text", codes)
+
+    def test_canonical_template_uses_team_submitter_and_benchmark_markers(self) -> None:
         template = TEMPLATE_PATH.read_text(encoding="utf-8")
         automated_review = template.split(
             '<sub-article article-type="reviewer-report" id="auto">', 1
@@ -332,6 +533,12 @@ class ProfileValidationTests(unittest.TestCase):
         self.assertIn("<given-names>Automated</given-names>", automated_review)
         self.assertNotIn("<collab>Automated Benchmarking</collab>", automated_review)
         self.assertNotRegex(automated_review.lower(), r"\btables?\b")
+        self.assertIn("<surname>Sanger</surname>", template)
+        self.assertIn("<given-names>Tree of Life Team</given-names>", template)
+        self.assertIn("<!-- Gateway area: $gateway_area$ -->", template)
+        self.assertNotIn("Gateway area:  Darwin Tree of Life", template)
+        self.assertIn("GN_AUTOMATED_BENCHMARKING_BODY", automated_review)
+        self.assertIn("GN_AUTOMATED_BENCHMARKING_CONFLICT", automated_review)
 
     def test_renderer_unsafe_spacing_characters_are_rejected(self) -> None:
         literal = self.valid_xml.replace("Example.", "1\u202f000.", 1)
@@ -349,8 +556,8 @@ class ProfileValidationTests(unittest.TestCase):
             "<title><bold>Example figure. More text.</bold></title>",
             1,
         ).replace(
-            "chromosome status.",
-            'chromosome status. <xref rid="T5" ref-type="table">Table 5</xref>.',
+            "stated threshold.",
+            'stated threshold. <xref rid="T5" ref-type="table">Table 5</xref>.',
             1,
         ).replace("Example.</p>", "1\u202f000.</p>", 1)
         self.assertNotIn(

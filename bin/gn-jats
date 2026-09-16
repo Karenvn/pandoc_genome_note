@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Convert genome note markdown to JATS XML for Wellcome Open Research submission.
-# Usage: gn-jats INPUT.md [OUTPUT.xml]
+# Usage: gn-jats INPUT.md [OUTPUT.xml] [BENCHMARKING.xml] GATEWAY_AREA
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -9,7 +9,7 @@ TEMPLATES="$REPO_ROOT/templates"
 FILTERS="$REPO_ROOT/filters"
 
 caller_cwd="$(pwd)"
-input="${1:?Usage: gn-jats INPUT.md [OUTPUT.xml]}"
+input="${1:?Usage: gn-jats INPUT.md [OUTPUT.xml] [BENCHMARKING.xml] GATEWAY_AREA}"
 case "$input" in
   /*) input_abs="$input" ;;
   *) input_abs="$caller_cwd/$input" ;;
@@ -23,6 +23,26 @@ case "$output" in
   *) output_abs="$caller_cwd/$output" ;;
 esac
 
+benchmark="${3:-${output_abs%.xml}.benchmarking.xml}"
+case "$benchmark" in
+  /*) benchmark_abs="$benchmark" ;;
+  *) benchmark_abs="$caller_cwd/$benchmark" ;;
+esac
+if [[ ! -f "$benchmark_abs" ]]; then
+  echo "Automated-benchmarking fragment not found: $benchmark_abs" >&2
+  echo "Run bin/gn-batch for a complete batch, or pass the fragment as argument 3." >&2
+  exit 2
+fi
+
+gateway_area="${4:?Gateway area is required, for example: Project Psyche}"
+if [[ "$gateway_area" == *$'\n'* || "$gateway_area" == *$'\r'* || "$gateway_area" == *--* ]]; then
+  echo "Gateway area is not safe for an XML comment: $gateway_area" >&2
+  exit 2
+fi
+
+intermediate="$(mktemp "${TMPDIR:-/tmp}/gn-jats.XXXXXX.xml")"
+trap 'rm -f "$intermediate"' EXIT
+
 (
   cd "$input_dir"
   pandoc "$input_file" \
@@ -33,8 +53,12 @@ esac
     --csl="$TEMPLATES/tol_custom-author-date.csl" \
     --citeproc \
     --to=jats+element_citations \
+    --metadata "gateway_area=$gateway_area" \
     --template "$TEMPLATES/tol_jats_publishing.xml" \
-    | "$FILTERS/postprocess-jats.py"
-) > "$output_abs"
+  | "$FILTERS/postprocess-jats.py"
+) > "$intermediate"
+
+python3 "$FILTERS/inject-benchmarking.py" \
+  "$intermediate" "$benchmark_abs" "$output_abs"
 
 "$SCRIPT_DIR/gn-jats-validate" "$output_abs"

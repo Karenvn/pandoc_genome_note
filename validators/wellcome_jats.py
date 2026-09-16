@@ -17,12 +17,16 @@ from typing import Callable, Iterable
 from xml.etree import ElementTree as ET
 
 
-VALIDATOR_VERSION = "1.3.0"
+VALIDATOR_VERSION = "1.4.3"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PROFILE = (
-    REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.3.0.json"
+    REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.4.3.json"
 )
 XLINK_HREF = "{http://www.w3.org/1999/xlink}href"
+STANDARD_FUNDER_ROLE_STATEMENT = (
+    "The funders had no role in study design, data collection and analysis, "
+    "decision to publish, or preparation of the manuscript."
+)
 
 
 @dataclass
@@ -213,6 +217,41 @@ def check_custom_meta(
             )
 
 
+def check_gateway_area_comment(
+    findings: list[Finding], xml_text: str, profile: dict[str, object]
+) -> None:
+    if not profile.get("gateway_area_comment_required"):
+        return
+    blocks = re.findall(
+        r"<custom-meta\b[^>]*>\s*"
+        r"<meta-name>\s*gateway\s*</meta-name>\s*"
+        r"<meta-value>\s*treeoflife\s*</meta-value>\s*"
+        r"(.*?)</custom-meta>",
+        xml_text,
+        flags=re.S,
+    )
+    if len(blocks) != 1:
+        findings.append(
+            Finding(
+                "ERROR",
+                "profile-gateway-area",
+                "Expected exactly one treeoflife gateway custom-meta block "
+                "with a gateway-area comment",
+            )
+        )
+        return
+    comments = re.findall(r"<!--\s*Gateway area:\s*(.*?)\s*-->", blocks[0], flags=re.S)
+    if len(comments) != 1 or not comments[0].strip():
+        findings.append(
+            Finding(
+                "ERROR",
+                "profile-gateway-area",
+                "The treeoflife gateway metadata must contain exactly one non-empty "
+                "comment in the form <!-- Gateway area: Project name -->",
+            )
+        )
+
+
 def check_submitter(
     findings: list[Finding], article_meta: ET.Element, profile: dict[str, object]
 ) -> None:
@@ -267,6 +306,37 @@ def check_author_contributors(findings: list[Finding], article_meta: ET.Element)
                 )
 
 
+def check_funding_statement_plain_text(
+    findings: list[Finding], article_meta: ET.Element
+) -> None:
+    """Reject importer-unsafe inline markup in author-supplied grant text."""
+    for statement in descendants(article_meta, "funding-statement"):
+        nested = [element for element in statement.iter() if element is not statement]
+        if not nested:
+            continue
+
+        # The journal's standard disclaimer is deliberately italicised by the
+        # template and is known to import correctly. Author-supplied grant text
+        # must otherwise be plain text: the importer truncates at inline tags.
+        if (
+            element_text(statement) == STANDARD_FUNDER_ROLE_STATEMENT
+            and len(nested) == 1
+            and local_name(nested[0].tag) == "italic"
+        ):
+            continue
+
+        tags = ", ".join(sorted({f"<{local_name(element.tag)}>" for element in nested}))
+        findings.append(
+            Finding(
+                "ERROR",
+                "profile-funding-statement-formatting",
+                "Author-supplied <funding-statement> must be plain text because "
+                "the journal importer truncates formatted content; remove inline "
+                f"markup including {tags}",
+            )
+        )
+
+
 def check_credit_roles(
     findings: list[Finding], article_meta: ET.Element, profile: dict[str, object]
 ) -> None:
@@ -302,6 +372,22 @@ def check_countries(
     pattern = re.compile(country_profile["format"])
     forbidden = set(country_profile["forbidden_codes"])
     replacements = country_profile.get("preferred_replacements", {})
+
+    front = first_child(root, "front")
+    article_meta = first_child(front, "article-meta")
+    for affiliation in descendants(article_meta, "aff"):
+        countries = direct_children(affiliation, "country")
+        if len(countries) != 1:
+            affiliation_id = affiliation.attrib.get("id", "(no id)")
+            findings.append(
+                Finding(
+                    "ERROR",
+                    "profile-affiliation-country-missing",
+                    f"Affiliation {affiliation_id!r} must contain exactly one "
+                    f"<country> with a two-letter country code; found {len(countries)}",
+                )
+            )
+
     for country in descendants(root, "country"):
         code = country.attrib.get("country")
         if code is None:
@@ -755,6 +841,66 @@ def check_automated_review(
                 )
             )
 
+    paragraph_texts = [
+        re.sub(r"\s+", " ", element_text(paragraph)).strip()
+        for paragraph in direct_children(review_body, "p")
+    ]
+    for required_text in review_profile.get("required_body_paragraphs", []):
+        normalized_required = re.sub(r"\s+", " ", required_text).strip()
+        if paragraph_texts.count(normalized_required) != 1:
+            findings.append(
+                Finding(
+                    "ERROR",
+                    "profile-automated-review-wording",
+                    "Automated review must contain the agreed paragraph exactly once: "
+                    f"{normalized_required!r}",
+                )
+            )
+
+    expected_conflict = review_profile.get("competing_interests")
+    if expected_conflict:
+        front_stub = first_child(review, "front-stub")
+        conflict_notes = [
+            note
+            for note in descendants(front_stub, "fn")
+            if note.attrib.get("fn-type") == "conflict"
+        ]
+        actual_conflicts = [
+            re.sub(r"\s+", " ", element_text(note)).strip()
+            for note in conflict_notes
+        ]
+        normalized_expected = re.sub(r"\s+", " ", expected_conflict).strip()
+        if actual_conflicts != [normalized_expected]:
+            findings.append(
+                Finding(
+                    "ERROR",
+                    "profile-automated-review-competing-interests",
+                    "Automated review competing interests must match the profile "
+                    f"exactly; expected {normalized_expected!r}, found {actual_conflicts}",
+                )
+            )
+
+    for forbidden_name in review_profile.get("forbidden_descendants", []):
+        if descendants(review_body, forbidden_name):
+            findings.append(
+                Finding(
+                    "ERROR",
+                    "profile-automated-review-linkout",
+                    f"Automated review body must not contain <{forbidden_name}>",
+                )
+            )
+
+    visible_text = re.sub(r"\s+", " ", element_text(review_body)).strip()
+    for pattern in review_profile.get("forbidden_text_patterns", []):
+        if re.search(pattern, visible_text, flags=re.I):
+            findings.append(
+                Finding(
+                    "ERROR",
+                    "profile-automated-review-forbidden-text",
+                    f"Automated review body contains forbidden text matching {pattern!r}",
+                )
+            )
+
     for forbidden in review_profile.get("forbidden_references", []):
         forbidden_type = forbidden["ref_type"]
         matching_xrefs = [
@@ -954,8 +1100,10 @@ def check_xml_rules(
             profile["required_custom_meta"],
             "profile-custom-meta",
         )
+        check_gateway_area_comment(findings, xml_text, profile)
         check_submitter(findings, article_meta, profile)
         check_author_contributors(findings, article_meta)
+        check_funding_statement_plain_text(findings, article_meta)
         check_credit_roles(findings, article_meta, profile)
 
     check_single_line_elements(
@@ -1126,6 +1274,7 @@ def check_zip_rules(
             )
 
         basenames = {Path(name).name for name in file_names}
+        basenames_casefold = {name.casefold() for name in basenames}
         for href in graphic_hrefs:
             if re.match(r"^(?:https?|ftp)://", href):
                 continue
@@ -1145,6 +1294,30 @@ def check_zip_rules(
                         f'Graphic target {href!r} is referenced in XML but missing from ZIP',
                     )
                 )
+            if zip_profile.get("require_gif_tiff_pairs"):
+                graphic_name = Path(href).name
+                if Path(graphic_name).suffix.lower() != ".gif":
+                    findings.append(
+                        Finding(
+                            "ERROR",
+                            "graphic-not-gif",
+                            f'Graphic target {href!r} must be a GIF with a matching TIFF in the ZIP',
+                        )
+                    )
+                    continue
+                stem = Path(graphic_name).stem
+                expected_tiffs = {
+                    f"{stem}.tif".casefold(),
+                    f"{stem}.tiff".casefold(),
+                }
+                if expected_tiffs.isdisjoint(basenames_casefold):
+                    findings.append(
+                        Finding(
+                            "ERROR",
+                            "graphic-tiff-missing",
+                            f'Graphic target {href!r} has no matching .tif or .tiff file in the ZIP',
+                        )
+                    )
 
 
 def parse_bib_entries(bib_text: str) -> list[tuple[str, str, int, str]]:

@@ -990,6 +990,25 @@ txt = re.sub(
     flags=re.S,
 )
 
+# URI targets are converted after the main reference-punctuation pass. Repair
+# only a resulting direct year-to-target boundary; journal year-volume
+# punctuation and links already relocated after page ranges remain untouched.
+def punctuate_terminal_year_before_reference_target(match: re.Match) -> str:
+    ref_block = match.group(0)
+    return re.sub(
+        r'(</year>)(?!\s*[.;])\s*(?=(?:<pub-id|<ext-link)\b)',
+        r'\1. ',
+        ref_block,
+    )
+
+
+txt = re.sub(
+    r'<ref id="[^"]*">.*?</ref>',
+    punctuate_terminal_year_before_reference_target,
+    txt,
+    flags=re.S,
+)
+
 # Re-run a couple of narrow spacing fixes now that URIs have been converted
 # and relocated, which changes the neighboring tag order in some refs.
 txt = re.sub(

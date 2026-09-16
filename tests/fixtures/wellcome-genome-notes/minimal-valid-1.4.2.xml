@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!DOCTYPE article PUBLIC "-//NLM//DTD JATS (Z39.96) Journal Publishing DTD v1.2 20190208//EN" "http://jats.nlm.nih.gov/publishing/1.2/JATS-journalpublishing1.dtd">
+<article xmlns:mml="http://www.w3.org/1998/Math/MathML" xmlns:xlink="http://www.w3.org/1999/xlink" article-type="other">
+  <front>
+    <journal-meta>
+      <journal-id journal-id-type="pmc">Wellcome Open Res</journal-id>
+      <issn pub-type="epub">2398-502X</issn>
+    </journal-meta>
+    <article-meta>
+      <article-categories>
+        <subj-group subj-group-type="heading">
+          <subject>Genome Notes</subject>
+        </subj-group>
+        <subj-group subj-group-type="terms">
+          <subject>Genetics</subject>
+          <subject content-type="primary3rdlevel">Biological sciences</subject>
+          <subject>Natural sciences</subject>
+        </subj-group>
+        <subj-group subj-group-type="f1000-category">
+          <subject>Biological Sciences</subject>
+        </subj-group>
+      </article-categories>
+      <title-group><article-title>A minimal Genome Note</article-title></title-group>
+      <contrib-group>
+        <contrib contrib-type="submitter">
+          <name><surname>Sanger</surname><given-names>Tree of Life Team</given-names></name>
+          <email>tol-genome-note@sanger.ac.uk</email>
+        </contrib>
+        <contrib contrib-type="author">
+          <name><surname>Example</surname><given-names>Ada</given-names></name>
+          <role content-type="http://credit.niso.org/">Investigation</role>
+        </contrib>
+        <contrib contrib-type="author"><collab>Example Collective Author</collab></contrib>
+        <aff id="a1"><institution>Example Institute</institution><country country="GB"/></aff>
+      </contrib-group>
+      <custom-meta-group>
+        <custom-meta><meta-name>gateway</meta-name><meta-value>treeoflife</meta-value><!-- Gateway area: Example Project --></custom-meta>
+        <custom-meta><meta-name>articletype</meta-name><meta-value>genome-notes</meta-value></custom-meta>
+      </custom-meta-group>
+    </article-meta>
+  </front>
+  <body>
+    <fig id="f1"><label>Figure 1. </label><caption><title>Example figure.</title><p>Explanatory text.</p></caption><graphic id="figure1" xlink:href="figure1.gif"/></fig>
+    <sec id="species-taxonomy"><title>Species taxonomy</title><p>Eukaryota.</p></sec>
+    <sec id="methods"><title>Methods</title><sec id="sampling"><title>Sampling</title><p>Example.</p></sec></sec>
+  </body>
+  <back>
+    <ref-list>
+      <title>References</title>
+      <ref id="ref-1"><mixed-citation publication-type="journal"><person-group person-group-type="author"><name><surname>Example</surname><given-names>A</given-names></name></person-group>. <article-title>Example article</article-title>. <year>2026</year>. <pub-id pub-id-type="pmid">12345</pub-id> <pub-id pub-id-type="doi">10.1234/example</pub-id> <pub-id pub-id-type="pmcid">PMC12345</pub-id></mixed-citation></ref>
+    </ref-list>
+  </back>
+  <sub-article article-type="reviewer-report" id="auto">
+    <front-stub>
+      <title-group><article-title>Reviewer response for version {version}</article-title></title-group>
+      <contrib-group>
+        <contrib contrib-type="author"><name><surname>Benchmarking</surname><given-names>Automated</given-names></name></contrib>
+      </contrib-group>
+      <author-notes><fn fn-type="conflict"><p>This Automated Benchmarking peer-review report was generated automatically and relies on analyses performed by the Tree of Life programme, which also produced the Genome Note under review.</p></fn></author-notes>
+      <custom-meta-group>
+        <custom-meta><meta-name>recommendation</meta-name><meta-value>approved</meta-value></custom-meta>
+        <custom-meta><meta-name>isAutomated</meta-name><meta-value>true</meta-value></custom-meta>
+      </custom-meta-group>
+    </front-stub>
+    <body>
+      <p>As this article is a Genome Note, Automated Benchmarking has been used to determine whether the reported assembly passes three defined checks established by the Earth BioGenome Project: the raw and assembled data are publicly available, the Earth BioGenome Project three-part metric is met, and the BUSCO score passes the stated threshold.</p>
+      <p>For <italic>Example species</italic> (xxExaSpec1), all three checks passed.</p>
+      <p><bold>Data available: pass.</bold> ENA study PRJEB1, raw-read accession ERR1, and assembly accession GCA_000000001.1 are public.</p>
+      <p><bold>Earth BioGenome Project three-part metric: pass.</bold> The primary haplotype is reported as 6.C.Q40, meeting the 6.C.Q40 reference standard.</p>
+      <p><bold>BUSCO: pass.</bold> The primary assembly has 96.0% complete BUSCOs (95.0% single-copy and 1.0% duplicated). It meets the target of greater than 90% complete and single-copy BUSCOs.</p>
+      <p>This decision uses values reported in the Genome Note and public accession records.</p>
+    </body>
+  </sub-article>
+</article>
