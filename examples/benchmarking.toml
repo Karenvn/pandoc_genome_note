@@ -7,7 +7,8 @@ study_accession = "PRJEB96678"
 run_accessions = ["ERR15499529", "ERR15500488"]
 assembly_accessions = ["GCA_976986875.1", "GCA_976986855.1"]
 ebp_metric = "7.C.Q69"
-ebp_standard = "6.C.Q40"
+# The workflow selects the benchmark. Do not set ebp_standard here:
+# saved lower standards cannot bypass the ULI and extraction-yield checks.
 ebp_subject = "Haplotype 1"
 # For two or more haplotypes, supply the combined-assembly value.
 kmer_completeness = 99.6

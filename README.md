@@ -1,7 +1,9 @@
-# data_note_pandoc
+# pandoc_genome_note
 
 Pandoc filters, templates, and wrapper scripts for converting genome note
 Markdown files to docx, pdf and JATS-XML files.
+
+The main function of this repo has become the production of JATS-XML, benchmarking the genome note and validating the output and then submitting to the journal using API credentials.
 
 ## Dependencies
 
@@ -50,7 +52,7 @@ bin/gn-jats-validate ilActPoly1.xml Species_name.zip --json-out preflight.json
 
 ## Filter order
 
-Filter order matters and must not be changed.
+The filters must be applied in the given order to render correct JATS-XML.
 
 **JATS pipeline:**
 1. `normalize_pandoc_inputs.lua` — rewrites BibTeX italic markers; promotes table IDs
@@ -64,7 +66,7 @@ Filter order matters and must not be changed.
    lists to three plus `<etal/>`, retains a warning-producing legacy caption
    fallback, and normalizes unsafe spacing
 7. `gn-jats-validate` — enforces the versioned Wellcome Genome Notes importer
-   profile; `gn-jats` stops with a non-zero status if this preflight fails
+   profile; `gn-jats` stops with a non-zero status if this preflight fails.
 
 The current publisher-specific contract is
 `profiles/wellcome-genome-notes/1.4.3.json`. Its provenance and human-readable
@@ -148,8 +150,8 @@ Research:
 bin/gn-batch /path/to/my_batch
 ```
 
-When every note passes and the output has been reviewed, use the same command
-with the explicit live-submission flag:
+When every note in the batch passes and the output has been reviewed, use the same command
+with the live submission flag:
 
 ```bash
 export GOOGLE_SERVICE_ACCOUNT_JSON='/path/to/google-service-account.json'
@@ -158,19 +160,18 @@ bin/gn-batch /path/to/my_batch --submit
 
 If `WOR_API_PASSWORD` is not already set, `gn-batch` asks twice for the normal
 WOR login password in the Terminal with input hidden and proceeds only when the
-entries match. Do not base64-encode it: the workflow constructs the Basic
-authorization value in memory. The password is not stored by the workflow.
-
-The live endpoint and shared submitter/authentication email are visible in
-`config/batch.toml`; no password is stored in this repository or in a receipt.
+entries match. The workflow constructs the base64-encoded
+authorization value without storing the password.
 The authorization header is built in memory from
 `tol-genome-note@sanger.ac.uk` and `WOR_API_PASSWORD`.
+The live endpoint and shared submitter/authentication email are visible in
+`config/batch.toml`.
+
 
 ### Batch folder layout
 
-Put each generated Genome Note in one immediate subfolder. The workflow reads
-the structured context JSON produced with the note, so routine batches need no
-hand-entered benchmarking file:
+Put the Genome Note subfolders containing all outputs into one submission folder. These must all be for the same WOR gateway area. The workflow reads
+the structured context JSON produced by `genome_note_builder`:
 
 ```text
 my_batch/
@@ -197,39 +198,78 @@ manual production routing:
 gateway_area = "Project Psyche"
 ```
 
+As a local pre-submission source requirement, every personal contributor in
+the Markdown `author:` and `last-author:` metadata must have a non-empty,
+plausible email address. Addresses containing spaces or line breaks are
+rejected. Entries under `collab:` are collective authors and do not require an
+email. `gn-batch` applies this check in dry runs before JATS conversion and ZIP
+packaging; it is separate from the unchanged shared submitter email configured
+for WOR authentication.
+
 Keep one gateway area per batch. The generated JATS retains
-`gateway=treeoflife` and adds `<!-- Gateway area: Project Psyche -->` beside
-that metadata. Generation fails if the batch setting is absent, empty, unsafe
-for an XML comment, or missing from the final JATS.
+`gateway=treeoflife` and adds the comment e.g. `<!-- Gateway area: Project Psyche -->` beside that metadata for internal use by the journal. Generation fails if the batch setting is absent, empty, unsafe for an XML comment, or missing from the final JATS.
 
 For every note, the script checks that the ENA study, raw reads and assemblies
-are public; verifies the reported EBP metric against its reference standard;
+are public; verifies the reported EBP metric against the built-in `6.C.Q40` standard;
 requires the reported *k*-mer completeness to exceed 90%; and applies the BUSCO
 threshold only to the assembly proposed as the reference genome. For two or
 more haplotype assemblies, the *k*-mer check requires
 `combined_kmer_completeness`; it never substitutes either haplotype's
 individual value. Single and haploid assemblies use their reported primary
-assembly value. This gate is identical for plants and other taxa. Plantae
+assembly value. This gate is identical for plants and other taxa.
+
+The benchmark is selected by the workflow, not by the context's saved
+`ebp_reference_standard` or an `ebp_standard` override. Those values are retained
+as ignored inputs in the evidence. The only automatic relaxation is from
+`6.C.Q40` to `5.C.Q40` when contig continuity is the failing EBP component and
+both ULI sequencing and a linked, positive DNA extraction yield **strictly
+below 100 ng** are documented. Exactly 100 ng does not qualify. An assembly
+that meets `6.C.Q40` does not need yield evidence. All other checks still apply.
+
+The supported yield field is `extraction_container_yield_ng`, either at the
+context level or within `pacbio_library_workflows`. It must have an
+`extraction_uid` or `extraction_name` matching the PacBio extraction links
+(`pacbio_portal_extraction_*`, the `portal_extraction_*` values in
+`seq_data.PacBio`, and any per-library workflows). Every available PacBio
+extraction link must match; missing links, conflicting values, multiple
+extraction identities or containers, and unresolved per-library review warnings
+block the exception. Duplicate measurements for the same extraction are not
+summed. Valid numbers may be comma-grouped and are interpreted in ng; unknown,
+zero, negative, non-finite or ambiguously formatted values are rejected.
+
+Generic `dna_yield_ng` is not a fallback: depending on its source it can be a
+post-shearing QC value. RNA yield, concentration and a selected library-input
+amount also cannot establish the exception. ULI must be present in explicit
+PacBio protocol or pipeline metadata; a saved `ebp_reference_standard_reason`
+of `uli` is insufficient. This is a conservative local rule using linked
+extraction yield as evidence; it does not prove the maximum biological DNA
+availability of the species. See [EBP standards, section 1(2)](https://www.earthbiogenome.org/report-on-assembly-standards).
+
+If the exception is needed and yield evidence is missing, automated submission
+is blocked. Supply the supported extraction metadata only when its provenance
+is established; a lower benchmark in `benchmarking.toml` cannot bypass this.
+The evidence JSON records the policy version, default and selected benchmarks,
+ULI metadata, yield source and extraction identifiers, and the decision reason.
+Metric failures also produce evidence JSON before any network validation or
+package generation. A passing automated report explains any ULI exception.
+
+Plantae
 contexts use total complete BUSCOs (`C > 90%`) because expected
 polyploid duplication makes the single-copy component unsuitable as a general
 plant gate. Other contexts retain the complete-and-single-copy threshold
-`S > 90%`. Plantae is recognised from NCBI kingdom taxid 33090 or an exact
-`Plantae`/`Viridiplantae` kingdom or lineage token; an unclassified context
-falls back conservatively to `S`. For a phased assembly, the reference is
-resolved by matching `assembly_name` to exactly one haplotype assembly name;
-generation stops instead of guessing if the mapping is absent or ambiguous.
+`S > 90%`. Plantae is recognised from the required context JSON field
+`kingdom_taxid`, using NCBI taxid 33090. A missing or non-numeric value stops
+generation. For a phased assembly, the reference is resolved by matching
+`assembly_name` to exactly one haplotype assembly name; generation stops if
+the mapping is absent or ambiguous.
 BUSCO `C`, `S`, and `D` are all reported, but `D` has no independent pass/fail
 threshold. The other haplotype's BUSCO result does not affect the decision.
 For all taxa, the BUSCO paragraph and JSON evidence also report the lineage
-dataset (including its OrthoDB release) and BUSCO software version for those
-reference-assembly scores. Assembly-specific metadata takes precedence;
-unprefixed metadata can fill gaps only for haplotype 1 or primary assemblies.
-ALG datasets and local software-version lists are not used for this purpose.
-Missing metadata is printed as `not reported`, without changing the score or
-pass/fail threshold. Correct missing values in the source context, or provide
-`lineage` and `version` alongside scores in `[[benchmarking.busco]]` overrides.
-Overrides are independent assessments and do not inherit metadata from the
-generated scores.
+dataset (including its OrthoDB release) and BUSCO software version recorded in
+the context JSON for the reference assembly. Missing values are printed as
+`not reported` and do not affect scoring. When overriding BUSCO scores with
+`[[benchmarking.busco]]`, also provide the `lineage` and `version` for that
+assessment.
 The script stops the entire batch before submission if any note fails
 preparation or validation.
 The EBP sentence is assembly-aware: phased records say `Haplotype 1`, while
@@ -238,12 +278,10 @@ Its Q component continues to use the reference assembly's QV (haplotype 1 for
 the current phased notes, or the primary assembly). The *k*-mer gate uses the
 combined Merqury value when multiple haplotype assemblies are reported.
 
-The agreed reviewer wording is deliberately kept in the editable
-`templates/automated_benchmarking.xml` file. If an unusual old context JSON
-needs correction, copy `examples/benchmarking.toml` into that note folder and
-edit only the values that need overriding.
+The agreed reviewer wording is kept in the editable
+`templates/automated_benchmarking.xml` file.
 
-Each figure must have both a GIF and a matching TIFF in its note folder (for
+For WOR submission, each figure must have both a GIF and a matching TIFF in its note folder (for
 example, `Fig_1.gif` and `Fig_1.tif`). The JATS references the GIF, while the
 flat submission ZIP contains both files. Packaging fails before submission if
 either member of a figure pair is missing; alternate PNG and SVG files are not
@@ -256,10 +294,9 @@ the rendered benchmarking XML and JSON evidence, final JATS, flat submission
 ZIP, profile report, DTD report, logs and immutable API receipts. A concise
 `my_batch/_wor_output/batch_results.csv` summarizes the batch.
 
-Each API attempt, including its gateway area, is also appended to the `WOR API submissions` tab in the
-existing `_ToL Genome Note Editor - master tracker and records` spreadsheet.
+Each API attempt, including its gateway area, is also appended to the `WOR API submissions` tab in the existing `_ToL Genome Note Editor - master tracker and records` spreadsheet.
 If that write fails after an accepted API response, the local receipt remains;
-re-running the same command synchronizes the receipt without resubmitting the
+re-running the same command synchronises the receipt without resubmitting the
 package. A changed package with a previous accepted receipt is blocked unless
 `--resubmit` is given explicitly.
 

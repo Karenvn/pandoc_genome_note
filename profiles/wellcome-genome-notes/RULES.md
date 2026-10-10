@@ -29,6 +29,7 @@ profile.
 | `busco-single-copy-gate-2026-09-03` | User instruction, following review of the EBP standard, that Automated Benchmarking applies the complete-and-single-copy BUSCO threshold (`S > 90%`); complete and duplicated BUSCOs remain reported, with no independent threshold on `D` | conversation; EBP Assembly Standards v7 |
 | `reference-only-busco-2026-09-04` | User instruction that Automated Benchmarking assesses and reports BUSCO only for the assembly proposed as the reference genome; the other haplotype does not affect the decision. The EBP Q component remains the haplotype 1 or primary-assembly QV, while Merqury k-mer completeness uses the combined value. | conversation |
 | `plantae-complete-busco-gate-2026-09-08` | User instruction that Automated Benchmarking must use total complete BUSCOs (`C > 90%`) for anything in Plantae, because complete-and-single-copy BUSCOs are not a suitable universal plant benchmark. The plant-specific report wording changes only the decision sentence; C, S, and D remain reported. | conversation; demonstrated by polyploid plant assemblies |
+| `manuscript-busco-benchmarks-2026-10-05` | User instruction to align manuscript tables with `S > 90%` for non-plants and `C > 90%` for plants, remove the independent duplicated-BUSCO threshold, explain the plant adaptation, and allow no biological exceptions for non-plants. | conversation; Howe et al. (2026), arXiv:2610.03075v1 |
 | `production-api-country-validation-2026-09-14` | The production importer rejected *Euchloe insularis* with HTTP 400 and `Field countryCode is required` when one affiliation lacked a country element. | submission receipt for `ilEucInsu1` dated 2026-09-14 |
 | `ebp-kmer-completeness-gate-2026-09-16` | User instruction that Automated Benchmarking must require *k*-mer completeness greater than 90% for plants and other taxa, using the combined-assembly value whenever two or more haplotypes are reported. | conversation; EBP Assembly Standards |
 | `uat-rendered-pdf` | `/Users/kh18/2026_Testing_the_API/Jul26PDF.pdf` | `7ed498b3bb73981a3fbcfa9ed0e3d1f05ff61c1b3ec7b10dac85fe52e7ae2d26` |
@@ -73,7 +74,40 @@ new version rather than editing a profile already used for submissions.
 The validator also retains bibliography hygiene checks that prevent known
 reference-conversion problems before JATS generation.
 
+## Local pre-submission source requirements
+
+Before JATS conversion or packaging, `gn-batch` requires every personal entry
+in the Markdown `author:` and `last-author:` metadata to contain a non-empty,
+plausible email address with no whitespace or line breaks. Collective authors
+under `collab:` are exempt. This is a local source-quality gate and does not
+change the versioned publisher/importer profile or its shared submitter-email
+rule.
+
 ## Automated benchmarking workflow policy
+
+Effective 2026-10-10, the workflow uses a built-in `6.C.Q40` default. Saved
+context standards and per-note standard overrides are recorded but cannot
+select or authorise a lower benchmark. When contig continuity is the failing
+EBP component, `5.C.Q40` may be used only with explicit PacBio ULI metadata and
+a linked, valid DNA extraction yield satisfying `0 < yield < 100 ng`. All
+other existing gates remain in force. Passing the default benchmark does not
+require DNA-yield metadata.
+
+The accepted field is `extraction_container_yield_ng`, with extraction identity
+matching the available PacBio run and library links. Missing or ambiguous
+relationships, conflicting yields, multiple extractions/containers, unresolved
+per-library review warnings, or invalid values block the automatic exception.
+Generic `dna_yield_ng` has mixed extraction/post-shearing provenance and is not
+accepted as a substitute, nor are RNA yield, concentration or library input.
+Exactly 100 ng is excluded. ULI labels alone cannot establish eligibility.
+This implements the user's conservative local routing policy; extraction yield
+is evidence for limited material, not proof of a species-wide biological limit.
+
+Decision evidence records both benchmarks, the policy version, ULI metadata,
+yield source, extraction identity and reason, including failed metric checks.
+Passing reports explicitly explain an applied ULI exception. These changes
+belong to workflow policy and report content; existing versioned importer
+profiles and historical submission records remain immutable.
 
 Effective 2026-09-04, the batch workflow applies the BUSCO check only to the
 assembly proposed as the reference genome. For phased assemblies, it resolves
@@ -93,10 +127,13 @@ to use the reference assembly's QV. For all taxa, *k*-mer completeness must be
 greater than 90%; the combined Merqury value is mandatory when two or more
 haplotype assemblies are reported. These are algorithm and report-wording rules in
 `workflow/batch.py`, not additional JATS importer constraints in the versioned
-JSON profile. Genome Notes for all taxa, including plants, print
-`S > 90%; D < 5%` in the manuscript EBP summary table. The plant-specific
-`C > 90%` criterion applies only to Automated Benchmarking; manuscript table
-wording does not control that evaluation.
+JSON profile. From 2026-10-05, manuscript EBP summary tables use `S > 90%`
+for non-plant profiles and `C > 90%` for the plant profile, matching the
+Automated Benchmarking criteria. Neither uses a separate duplicated-BUSCO
+threshold. The plant table note identifies total completeness as a plant-specific
+adaptation of the EBP single-copy benchmark. Non-plants have no biological
+exceptions: high total completeness or biological duplication does not relax
+the `S > 90%` gate. Manuscript table wording does not control that evaluation.
 
 Effective 2026-09-13, Automated Benchmarking reports the BUSCO software version
 and lineage dataset for the selected reference-assembly scores for all taxa.

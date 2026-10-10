@@ -12,7 +12,7 @@ edited when the agreed report changes.
     <p>As this article is a Genome Note, Automated Benchmarking has been used to determine whether the reported assembly passes four defined checks established by the Earth BioGenome Project: the raw and assembled data are publicly available, the Earth BioGenome Project three-part metric is met, the <italic>k</italic>-mer completeness exceeds 90%, and the BUSCO score passes the stated threshold.</p>
     <p>For <italic>{{species}}</italic> ({{tolid}}), all four checks passed.</p>
     <p><bold>Data available: pass.</bold> ENA study {{study_accession}}, {{run_accessions_clause}}, and {{assembly_accessions_clause}} are public.</p>
-    <p><bold>Earth BioGenome Project three-part metric: pass.</bold> {{ebp_subject}} is reported as {{ebp_metric}}, meeting the {{ebp_standard}} reference standard.</p>
+    <p><bold>Earth BioGenome Project three-part metric: pass.</bold> {{ebp_subject}} is reported as {{ebp_metric}}, meeting the {{ebp_standard}} reference standard.{{ebp_exception_statement}}</p>
     <p><bold><italic>k</italic>-mer completeness: pass.</bold> {{kmer_subject}} {{kmer_verb}} {{kmer_completeness}}% <italic>k</italic>-mer completeness, exceeding the Earth BioGenome Project target of 90%.</p>
     <p><bold>BUSCO: pass.</bold> {{busco_details}} {{busco_metadata}} {{busco_threshold_summary}}</p>
     <p>This decision uses values reported in the Genome Note and public accession records.</p>

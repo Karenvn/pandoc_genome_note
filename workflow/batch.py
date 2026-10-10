@@ -19,7 +19,7 @@ import time
 import tomllib
 import uuid
 import zipfile
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from html import escape
 from pathlib import Path
@@ -38,7 +38,16 @@ GN_JATS_VALIDATE = REPO_ROOT / "bin" / "gn-jats-validate"
 PROFILE_PATH = REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.4.3.json"
 ENA_ACCESSION_URL = "https://www.ebi.ac.uk/ena/browser/api/xml/{accession}"
 EXPECTED_API_USERNAME = "tol-genome-note@sanger.ac.uk"
+DEFAULT_EBP_STANDARD = "6.C.Q40"
+ULI_EBP_STANDARD = "5.C.Q40"
+EBP_POLICY_VERSION = "2026-10-10"
 XLINK_HREF = "{http://www.w3.org/1999/xlink}href"
+EMAIL_PATTERN = re.compile(
+    r"^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+"
+    r"(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@"
+    r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+"
+    r"[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$"
+)
 
 TRACKER_HEADERS = [
     "attempt_id",
@@ -79,6 +88,18 @@ class BuscoMetric:
 
 
 @dataclass(frozen=True)
+class EbpPolicy:
+    default_standard: str = DEFAULT_EBP_STANDARD
+    selected_standard: str = DEFAULT_EBP_STANDARD
+    version: str = EBP_POLICY_VERSION
+    reason: str = "The built-in reference standard applies."
+    failure: str = ""
+    uli_evidence: list[dict[str, str]] = field(default_factory=list)
+    dna_yield_evidence: list[dict[str, Any]] = field(default_factory=list)
+    ignored_standard_values: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class BenchmarkRecord:
     species: str
     tolid: str
@@ -92,6 +113,7 @@ class BenchmarkRecord:
     kmer_completeness: float
     busco_basis: str
     busco: list[BuscoMetric]
+    ebp_policy: EbpPolicy
 
 
 @dataclass
@@ -246,6 +268,131 @@ def select_markdown(note_dir: Path, tolid: str) -> Path:
             f"Markdown file; found {[path.name for path in candidates]}"
         )
     return candidates[0]
+
+
+def pandoc_meta_text(value: Any) -> str:
+    """Return plain text from the subset of Pandoc metadata used for authors."""
+    if not isinstance(value, dict):
+        return "" if value is None else str(value)
+    kind = value.get("t")
+    content = value.get("c")
+    if kind == "MetaString":
+        return str(content or "")
+    if kind == "MetaInlines" and isinstance(content, list):
+        parts: list[str] = []
+        for inline in content:
+            if not isinstance(inline, dict):
+                continue
+            inline_kind = inline.get("t")
+            inline_content = inline.get("c")
+            if inline_kind == "Str":
+                parts.append(str(inline_content))
+            elif inline_kind == "Space":
+                parts.append(" ")
+            elif inline_kind in {"SoftBreak", "LineBreak"}:
+                parts.append("\n")
+            elif inline_kind == "Code" and isinstance(inline_content, list):
+                parts.append(str(inline_content[-1]))
+            elif inline_kind in {"Emph", "Strong", "Strikeout", "SmallCaps"}:
+                parts.append(
+                    pandoc_meta_text({"t": "MetaInlines", "c": inline_content})
+                )
+            elif inline_kind in {"Link", "Image"} and isinstance(
+                inline_content, list
+            ):
+                parts.append(
+                    pandoc_meta_text({"t": "MetaInlines", "c": inline_content[1]})
+                )
+        return "".join(parts)
+    return ""
+
+
+def load_pandoc_metadata(markdown: Path, note_label: str) -> dict[str, Any]:
+    """Parse source metadata with the same Markdown reader used for conversion."""
+    try:
+        completed = subprocess.run(
+            ["pandoc", "--from=markdown", "--to=json", str(markdown)],
+            cwd=markdown.parent,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+    except OSError as exc:
+        raise WorkflowError(
+            f"{note_label}: could not run Pandoc for source metadata validation: {exc}"
+        ) from exc
+    if completed.returncode:
+        detail = (completed.stderr or completed.stdout).strip()
+        raise WorkflowError(
+            f"{note_label}: could not parse source metadata with Pandoc"
+            + (f": {detail}" if detail else "")
+        )
+    try:
+        document = json.loads(completed.stdout)
+    except json.JSONDecodeError as exc:
+        raise WorkflowError(
+            f"{note_label}: Pandoc returned invalid JSON while validating source metadata"
+        ) from exc
+    metadata = document.get("meta")
+    if not isinstance(metadata, dict):
+        raise WorkflowError(f"{note_label}: Pandoc source metadata is not a mapping")
+    return metadata
+
+
+def personal_author_entries(
+    metadata: dict[str, Any], field: str
+) -> list[Any]:
+    value = metadata.get(field)
+    if value is None:
+        return []
+    if isinstance(value, dict) and value.get("t") == "MetaList":
+        entries = value.get("c")
+        return entries if isinstance(entries, list) else []
+    return [value]
+
+
+def validate_personal_author_emails(
+    markdown: Path, note_label: str | None = None
+) -> None:
+    """Require a plausible email for each personal source author."""
+    label = note_label or markdown.stem
+    metadata = load_pandoc_metadata(markdown, label)
+    errors: list[str] = []
+    for field in ("author", "last-author"):
+        for index, entry in enumerate(personal_author_entries(metadata, field), 1):
+            author_data = (
+                entry.get("c", {})
+                if isinstance(entry, dict) and entry.get("t") == "MetaMap"
+                else {}
+            )
+            author_name = " ".join(
+                part
+                for part in (
+                    pandoc_meta_text(author_data.get("given-names")),
+                    pandoc_meta_text(author_data.get("surname")),
+                )
+                if part
+            )
+            if not author_name:
+                author_name = pandoc_meta_text(author_data.get("name"))
+            if not author_name:
+                author_name = pandoc_meta_text(entry)
+            author_name = author_name or f"unnamed {field} #{index}"
+            email_value = author_data.get("email")
+            email = pandoc_meta_text(email_value)
+            author_ref = f'{field} #{index} "{author_name}"'
+            if email_value is None or not email.strip():
+                errors.append(f"{author_ref} is missing a non-empty email")
+            elif re.search(r"\s", email):
+                errors.append(f"{author_ref} has an email containing whitespace")
+            elif not EMAIL_PATTERN.fullmatch(email):
+                errors.append(
+                    f"{author_ref} has an email without a plausible local@domain structure"
+                )
+    if errors:
+        raise WorkflowError(
+            f"{label}: personal author email validation failed: " + "; ".join(errors)
+        )
 
 
 def context_run_accessions(context: dict[str, Any]) -> list[str]:
@@ -422,21 +569,10 @@ def complete_busco_percentage(
 
 def context_is_plantae(context: dict[str, Any]) -> bool:
     """Return whether the context belongs to the Plantae benchmarking group."""
-    if str(context.get("kingdom_taxid", "")).strip() == "33090":
-        return True
-
-    plant_names = {"plantae", "viridiplantae"}
-    kingdom = str(context.get("kingdom", "")).strip().casefold()
-    if kingdom in plant_names:
-        return True
-
-    lineage = str(context.get("lineage", ""))
-    lineage_names = {
-        value.replace("*", "").strip().casefold()
-        for value in lineage.split(";")
-        if value.strip()
-    }
-    return bool(plant_names & lineage_names)
+    kingdom_taxid = str(context.get("kingdom_taxid", "")).strip()
+    if not re.fullmatch(r"\d+", kingdom_taxid):
+        raise WorkflowError("Context JSON must contain a numeric kingdom_taxid")
+    return kingdom_taxid == "33090"
 
 
 def context_busco_basis(context: dict[str, Any]) -> str:
@@ -453,38 +589,13 @@ def busco_metadata_text(value: Any) -> str:
 def context_busco_metadata(
     context: dict[str, Any], prefix: str = ""
 ) -> dict[str, str]:
-    """Read metadata for the same assembly as the selected BUSCO scores.
-
-    Generated unprefixed BUSCO fields describe haplotype 1 or the primary
-    assembly. They must never fill metadata gaps for another haplotype.
-    ALG and local software-table fields may describe entirely different runs.
-    """
-    def text(key: str) -> str:
-        return busco_metadata_text(context.get(key))
-
-    def version_for(assessment_prefix: str) -> str:
-        if btk_version := text(f"{assessment_prefix}btk_busco_version"):
-            return btk_version
-        legacy = text(f"{assessment_prefix}busco_version")
-        # Without BTK provenance, the generic field can still be the software
-        # table's local run/version list instead of the run that made the score.
-        if (
-            not assessment_prefix
-            and legacy
-            and legacy == text("local_busco_version")
-        ) or len(re.findall(r"\d+\.\d+(?:\.\d+)?", legacy)) > 1:
-            return ""
-        return legacy
-
-    lineage = text(f"{prefix}BUSCO_lineage")
-    version = version_for(prefix)
-    if prefix == "hap1_":
-        global_lineage = text("BUSCO_lineage")
-        # Do not combine an explicitly different dataset with a global version.
-        if not lineage or not global_lineage or lineage == global_lineage:
-            lineage = lineage or global_lineage
-            version = version or version_for("")
-    return {"lineage": lineage, "version": version}
+    """Read lineage and version recorded for the selected BUSCO assessment."""
+    return {
+        "lineage": busco_metadata_text(context.get(f"{prefix}BUSCO_lineage")),
+        "version": busco_metadata_text(
+            context.get(f"{prefix}btk_busco_version")
+        ),
+    }
 
 
 def context_busco(context: dict[str, Any]) -> list[BuscoMetric]:
@@ -581,6 +692,174 @@ def load_overrides(note_dir: Path) -> dict[str, Any]:
     return section
 
 
+def select_ebp_policy(
+    context: dict[str, Any], overrides: dict[str, Any], metric: str
+) -> EbpPolicy:
+    """Select the fixed default or a supported, traceable ULI exception.
+
+    Only extraction-container yields have an unambiguous extraction-stage
+    meaning in current contexts. Generic dna_yield_ng can be post-shearing QC
+    and is deliberately not a fallback. Multiple extraction identities need
+    review; never qualify an assembly by selecting the smallest yield.
+    """
+    ignored = {
+        f"context.{key}": context[key]
+        for key in ("ebp_reference_standard", "ebp_reference_standard_override")
+        if key in context
+    }
+    if "ebp_standard" in overrides:
+        ignored["benchmarking.ebp_standard"] = overrides["ebp_standard"]
+    evidence: dict[str, Any] = {"ignored_standard_values": ignored}
+
+    def blocked(message: str) -> EbpPolicy:
+        return EbpPolicy(
+            **evidence,
+            reason="The ULI exception could not be established.",
+            failure="Automated submission blocked: " + message,
+        )
+
+    # Only contig continuity may be relaxed, and never below the 5.C.Q40
+    # target. Invalid metrics are rejected by the ordinary metric evaluator.
+    match = re.fullmatch(r"(\d+)\.C\.Q(\d+)", metric, flags=re.I)
+    if match is None or int(match[1]) != 5 or int(match[2]) < 40:
+        return EbpPolicy(**evidence)
+
+    def text(value: Any) -> str:
+        return "" if value is None else str(value).strip()
+
+    uli: list[dict[str, str]] = []
+
+    def add_protocol(source: str, value: Any) -> None:
+        values = value if isinstance(value, list) else [value]
+        for item in values:
+            for protocol in text(item).split(";"):
+                normal = re.sub(r"[^a-z0-9]+", " ", protocol.lower()).strip()
+                if normal in {
+                    "uli", "ultra low input", "pacbio ultra low input",
+                    "pacbio hifi uli", "pacbio uli", "uli pacbio",
+                }:
+                    uli.append({"source": source, "value": protocol.strip()})
+
+    for key in ("pacbio_protocols", "pacbio_mlwh_pipeline_id_lims",
+                "pacbio_library_construction_protocol"):
+        add_protocol(key, context.get(key))
+
+    seq_data = context.get("seq_data") or {}
+    if not isinstance(seq_data, dict):
+        return blocked("PacBio sequencing metadata are malformed.")
+    runs = seq_data.get("PacBio", [])
+    workflows = context.get("pacbio_library_workflows") or []
+    if not isinstance(runs, list) or not isinstance(workflows, list):
+        return blocked("PacBio extraction relationships are malformed.")
+    for index, row in enumerate(runs):
+        if not isinstance(row, dict):
+            return blocked("PacBio run metadata are malformed.")
+        for key in ("mlwh_pipeline_id_lims", "library_construction_protocol"):
+            add_protocol(f"seq_data.PacBio[{index}].{key}", row.get(key))
+    for index, row in enumerate(workflows):
+        if not isinstance(row, dict):
+            return blocked("PacBio workflow metadata are malformed.")
+        add_protocol(f"pacbio_library_workflows[{index}].library_protocol", row.get("library_protocol"))
+    evidence["uli_evidence"] = uli
+
+    yields: list[dict[str, Any]] = []
+    for source, row in [("context", context), *[
+        (f"pacbio_library_workflows[{i}]", row) for i, row in enumerate(workflows)
+    ]]:
+        raw = row.get("extraction_container_yield_ng")
+        if raw is None or text(raw) == "":
+            continue
+        yields.append({
+            "source": f"{source}.extraction_container_yield_ng",
+            "raw_value": str(raw) if isinstance(raw, float) and not math.isfinite(raw) else raw,
+            "units": "ng", "stage": "DNA extraction",
+            "extraction_uid": text(row.get("extraction_uid")),
+            "extraction_name": text(row.get("extraction_name")),
+            "container_uid": text(row.get("extraction_container_uid")),
+        })
+    evidence["dna_yield_evidence"] = yields
+    if not yields:
+        return blocked(
+            "DNA yield is required for the ULI exception. Supply a documented "
+            "extraction_container_yield_ng linked to the PacBio extraction; "
+            "library input, RNA yield and generic dna_yield_ng cannot substitute."
+        )
+    if not uli:
+        return blocked("ULI sequencing is not documented in the PacBio metadata.")
+
+    for item in yields:
+        raw = item["raw_value"]
+        # Accept properly comma-grouped numbers, but not units, booleans,
+        # malformed commas, unknown-value sentinels or non-finite numbers.
+        if isinstance(raw, bool) or not isinstance(raw, (str, int, float)):
+            return blocked("DNA extraction yield must be a positive finite number in ng.")
+        if isinstance(raw, str) and not re.fullmatch(
+            r"(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?", raw.strip()
+        ):
+            return blocked("DNA extraction yield is invalid or has ambiguous units.")
+        value = float(str(raw).replace(",", ""))
+        if not math.isfinite(value) or value <= 0:
+            return blocked("DNA extraction yield must be a positive finite number in ng.")
+        item["yield_ng"] = value
+
+    def same_extraction(left: dict[str, Any], right: dict[str, Any]) -> bool:
+        compared = False
+        for key in ("extraction_uid", "extraction_name"):
+            if left.get(key) and right.get(key):
+                if left[key] != right[key]:
+                    return False
+                compared = True
+        return compared
+
+    first = yields[0]
+    if not first["extraction_uid"] and not first["extraction_name"]:
+        return blocked("DNA yield has no extraction identifier linking it to PacBio data.")
+    for key in ("extraction_uid", "extraction_name", "container_uid"):
+        if len({item[key] for item in yields if item[key]}) > 1:
+            return blocked("Multiple or conflicting DNA extraction identities or containers require review.")
+    for item in yields[1:]:
+        if not same_extraction(first, item):
+            return blocked("Multiple or conflicting DNA extraction identities require review.")
+        if item["yield_ng"] != first["yield_ng"]:
+            return blocked("Conflicting DNA extraction yields require review.")
+
+    links: list[dict[str, Any]] = []
+    top_link = {
+        "extraction_uid": text(context.get("pacbio_portal_extraction_uid")),
+        "extraction_name": text(context.get("pacbio_portal_extraction_name")),
+    }
+    if any(top_link.values()):
+        links.append(top_link)
+    for row in runs:
+        links.append({
+            "extraction_uid": text(row.get("portal_extraction_uid")),
+            "extraction_name": text(row.get("portal_extraction_name")),
+        })
+    for row in workflows:
+        if row.get("_review_warnings"):
+            return blocked("PacBio extraction metadata contain unresolved review warnings.")
+        links.append({key: text(row.get(key)) for key in ("extraction_uid", "extraction_name")})
+    for key in ("extraction_uid", "extraction_name"):
+        if len({row[key] for row in [*yields, *links] if row.get(key)}) > 1:
+            return blocked("Multiple or conflicting PacBio extraction identities require review.")
+    if not links or any(not same_extraction(first, link) for link in links):
+        return blocked("DNA yield cannot be linked unambiguously to every PacBio extraction.")
+    if context.get("pacbio_tolid") and context.get("tolid") != context["pacbio_tolid"]:
+        return blocked("DNA yield and assembly specimen identifiers are inconsistent.")
+    extraction_types = [context.get("extraction_type"), context.get("pacbio_portal_extraction_type")]
+    extraction_types.extend(row.get("portal_extraction_type") for row in runs)
+    extraction_types.extend(row.get("extraction_type") for row in workflows)
+    if any(text(value).lower() not in {"", "dna"} for value in extraction_types):
+        return blocked("Yield evidence must describe a DNA extraction.")
+    value = first["yield_ng"]
+    if value >= 100:
+        return blocked(f"DNA extraction yield {value:g} ng is not below 100 ng.")
+    return EbpPolicy(
+        **evidence, selected_standard=ULI_EBP_STANDARD,
+        reason=f"ULI sequencing and a linked DNA extraction yield of {value:g} ng support the exception.",
+    )
+
+
 def build_record(context: dict[str, Any], overrides: dict[str, Any]) -> BenchmarkRecord:
     def chosen(key: str, fallback: Any) -> Any:
         return overrides[key] if key in overrides else fallback
@@ -620,6 +899,8 @@ def build_record(context: dict[str, Any], overrides: dict[str, Any]) -> Benchmar
     else:
         default_kmer_subject, kmer_completeness = context_kmer_completeness(context)
 
+    ebp_metric = str(chosen("ebp_metric", context.get("ebp_metric", ""))).strip()
+    ebp_policy = select_ebp_policy(context, overrides, ebp_metric)
     record = BenchmarkRecord(
         species=str(chosen("species", context.get("species", ""))).strip(),
         tolid=str(chosen("tolid", context.get("tolid", ""))).strip(),
@@ -639,13 +920,8 @@ def build_record(context: dict[str, Any], overrides: dict[str, Any]) -> Benchmar
         ebp_subject=str(
             chosen("ebp_subject", context_ebp_subject(context))
         ).strip(),
-        ebp_metric=str(chosen("ebp_metric", context.get("ebp_metric", ""))).strip(),
-        ebp_standard=str(
-            chosen(
-                "ebp_standard",
-                context.get("ebp_reference_standard", "6.C.Q40"),
-            )
-        ).strip(),
+        ebp_metric=ebp_metric,
+        ebp_standard=ebp_policy.selected_standard,
         kmer_subject=str(
             chosen("kmer_subject", default_kmer_subject)
         ).strip(),
@@ -654,6 +930,7 @@ def build_record(context: dict[str, Any], overrides: dict[str, Any]) -> Benchmar
             chosen("busco_basis", context_busco_basis(context))
         ).strip().lower(),
         busco=busco,
+        ebp_policy=ebp_policy,
     )
     missing = [
         name
@@ -714,7 +991,9 @@ def ebp_passes(metric: str, standard: str) -> bool:
     )
 
 
-def evaluate_reported_metrics(record: BenchmarkRecord) -> dict[str, Any]:
+def evaluate_reported_metrics(
+    record: BenchmarkRecord, *, raise_on_failure: bool = True
+) -> dict[str, Any]:
     ebp_ok = ebp_passes(record.ebp_metric, record.ebp_standard)
     kmer_ok = record.kmer_completeness > 90
     busco_field = (
@@ -729,8 +1008,10 @@ def evaluate_reported_metrics(record: BenchmarkRecord) -> dict[str, Any]:
         for metric in record.busco
     ]
     busco_ok = all(item["passed"] for item in busco_results)
+    failures = []
     if not ebp_ok or not kmer_ok or not busco_ok:
-        failures = []
+        if record.ebp_policy.failure:
+            failures.append(record.ebp_policy.failure)
         if not ebp_ok:
             failures.append(
                 f"EBP {record.ebp_metric} does not meet {record.ebp_standard}"
@@ -746,15 +1027,19 @@ def evaluate_reported_metrics(record: BenchmarkRecord) -> dict[str, Any]:
             for item in busco_results
             if not item["passed"]
         )
-        raise WorkflowError(
-            "This workflow submits passing Genome Notes only: " + "; ".join(failures)
-        )
+    error = (
+        "This workflow submits passing Genome Notes only: " + "; ".join(failures)
+    ) if failures else ""
+    if error and raise_on_failure:
+        raise WorkflowError(error)
     return {
         "ebp_passed": ebp_ok,
+        "ebp_policy": asdict(record.ebp_policy),
         "kmer_completeness": record.kmer_completeness,
         "kmer_passed": kmer_ok,
         "busco_passed": busco_ok,
         "busco": busco_results,
+        "error": error,
     }
 
 
@@ -850,6 +1135,8 @@ def busco_prose(
 
 
 def render_benchmarking(record: BenchmarkRecord) -> str:
+    # A blocked record must never produce an approved automated report.
+    evaluate_reported_metrics(record)
     try:
         template = BENCHMARK_TEMPLATE.read_text(encoding="utf-8")
     except OSError as exc:
@@ -874,6 +1161,12 @@ def render_benchmarking(record: BenchmarkRecord) -> str:
         "ebp_subject": record.ebp_subject,
         "ebp_metric": record.ebp_metric,
         "ebp_standard": record.ebp_standard,
+        "ebp_exception_statement": (
+            " The contig-continuity exception is applied because ULI sequencing "
+            "is documented and the linked DNA extraction yield is "
+            f"{record.ebp_policy.dna_yield_evidence[0]['yield_ng']:g} ng, below 100 ng."
+            if record.ebp_standard == ULI_EBP_STANDARD else ""
+        ),
         "kmer_subject": record.kmer_subject,
         "kmer_verb": (
             "have"
@@ -1081,6 +1374,9 @@ def prepare_note(
     context_path, context = load_note_context(note_dir)
     record = build_record(context, load_overrides(note_dir))
     markdown = select_markdown(note_dir, record.tolid)
+    validate_personal_author_emails(
+        markdown, f"{note_dir.name} ({record.tolid})"
+    )
     output_dir = batch_output / record.tolid
     output_dir.mkdir(parents=True, exist_ok=True)
     benchmark_xml = output_dir / f"{record.tolid}.benchmarking.xml"
@@ -1090,9 +1386,7 @@ def prepare_note(
     preflight_json = output_dir / f"{record.tolid}.preflight.json"
     dtd_json = output_dir / f"{record.tolid}.dtd-validation.json"
 
-    metric_report = evaluate_reported_metrics(record)
-    public_report = check_public_records(record) if check_public else []
-    benchmark_xml.write_text(render_benchmarking(record), encoding="utf-8")
+    metric_report = evaluate_reported_metrics(record, raise_on_failure=False)
     benchmark_report = {
         "generated_at": utc_now(),
         "gateway_area": gateway_area,
@@ -1105,12 +1399,23 @@ def prepare_note(
             "busco": [asdict(metric) for metric in record.busco],
         },
         "reported_metric_checks": metric_report,
-        "public_accession_checks": public_report,
-        "all_four_checks_passed": bool(check_public),
+        "public_accession_checks": [],
+        "all_four_checks_passed": False,
     }
     benchmark_json.write_text(
         json.dumps(benchmark_report, indent=2) + "\n", encoding="utf-8"
     )
+    if metric_report["error"]:
+        raise WorkflowError(metric_report["error"])
+    public_report = check_public_records(record) if check_public else []
+    benchmark_report.update(
+        public_accession_checks=public_report,
+        all_four_checks_passed=bool(check_public),
+    )
+    benchmark_json.write_text(
+        json.dumps(benchmark_report, indent=2) + "\n", encoding="utf-8"
+    )
+    benchmark_xml.write_text(render_benchmarking(record), encoding="utf-8")
 
     run_command(
         [
