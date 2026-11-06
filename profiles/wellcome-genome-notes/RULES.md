@@ -1,10 +1,10 @@
 # Wellcome Open Research Genome Notes importer profile
 
-Current machine profile: `1.4.3.json`
+Current machine profile: `1.4.5.json`
 
 Profile ID: `wellcome-open-research.genome-notes`
 
-Effective date: 2026-09-16
+Effective date: 2026-11-03
 
 This is the publisher/importer contract used in addition to ordinary JATS
 Publishing 1.2 validation. A document can be valid JATS and still fail this
@@ -32,6 +32,8 @@ profile.
 | `manuscript-busco-benchmarks-2026-10-05` | User instruction to align manuscript tables with `S > 90%` for non-plants and `C > 90%` for plants, remove the independent duplicated-BUSCO threshold, explain the plant adaptation, and allow no biological exceptions for non-plants. | conversation; Howe et al. (2026), arXiv:2610.03075v1 |
 | `production-api-country-validation-2026-09-14` | The production importer rejected *Euchloe insularis* with HTTP 400 and `Field countryCode is required` when one affiliation lacked a country element. | submission receipt for `ilEucInsu1` dated 2026-09-14 |
 | `ebp-kmer-completeness-gate-2026-09-16` | User instruction that Automated Benchmarking must require *k*-mer completeness greater than 90% for plants and other taxa, using the combined-assembly value whenever two or more haplotypes are reported. | conversation; EBP Assembly Standards |
+| `production-corresponding-author-gate-2026-11-03` | User instruction that the automated submission route must reject a Genome Note without a corresponding author, following the omitted Mark L. Blaxter tag in the Pamponerus germanicus submission and WOR's request to resubmit. | conversation |
+| `production-collective-correspondence-2026-11-06` | User correction that a collective corresponding author is normal for these Genome Notes and must satisfy the correspondence requirement. | conversation |
 | `uat-rendered-pdf` | `/Users/kh18/2026_Testing_the_API/Jul26PDF.pdf` | `7ed498b3bb73981a3fbcfa9ed0e3d1f05ff61c1b3ec7b10dac85fe52e7ae2d26` |
 | `uat-source-xml` | `/Users/kh18/Documents/Psyche_2026/Dysauxes_ancilla_drafted/Dysauxes_ancilla/ilDysAnci1.xml` | `8bef4a91e2ed96749556516949fc691074eac965b88b9591414cb6898ec291e4` |
 | `published-example-11-481-v1` | Wellcome Open Research article 11-481/v1 (`wellcomeopenresearch_11-481_v1.xml` and `.pdf` under `/Users/kh18/2026_Testing_the_API/`), retrieved 2026-07-29 | XML: `cdf23e458cba6afc2742a8227fd26157ab29bc5c42312f49972b2fce43e98b7e`; PDF: `d4ad441c7f14b6642e9301c85f7c4e7f2ba7e39b69f1f4ba55ee88d9af4b88e2` |
@@ -70,6 +72,7 @@ new version rather than editing a profile already used for submissions.
 | `WGN-024` | Every locally referenced figure is a GIF and the flat submission ZIP also contains a matching TIFF file with the same filename stem. | `production-image-pair-2026-09-01` |
 | `WGN-025` | The `gateway=treeoflife` custom metadata contains exactly one non-empty `Gateway area` XML comment; batch generation requires an explicit area and records it in the batch results, receipt and tracker. | `production-gateway-area-2026-09-01` |
 | `WGN-026` | Automated Benchmarking requires reported *k*-mer completeness greater than 90% for all taxa. Where two or more haplotype assemblies are reported, the combined-assembly value is mandatory. The report and JSON evidence record the value used. | `ebp-kmer-completeness-gate-2026-09-16` |
+| `WGN-027` | The main article has at least one `contrib` with `contrib-type="author"`, exactly `corresp="yes"`, a non-empty personal `name` or collective `collab`, and a direct plausible `email` without whitespace. Main-author `corresp` values, when present, are exactly `yes` or `no`; only `yes` counts. Submitters and reviewer contributors cannot satisfy this rule. Multiple corresponding authors are allowed. | `production-corresponding-author-gate-2026-11-03`, `production-collective-correspondence-2026-11-06` |
 
 The validator also retains bibliography hygiene checks that prevent known
 reference-conversion problems before JATS generation.
@@ -79,9 +82,16 @@ reference-conversion problems before JATS generation.
 Before JATS conversion or packaging, `gn-batch` requires every personal entry
 in the Markdown `author:` and `last-author:` metadata to contain a non-empty,
 plausible email address with no whitespace or line breaks. Collective authors
-under `collab:` are exempt. This is a local source-quality gate and does not
-change the versioned publisher/importer profile or its shared submitter-email
-rule.
+under `collab:` require an email when marked as corresponding. At least one
+personal `author:` or `last-author:` entry, or collective `collab:` entry, must
+carry `corresp: 'yes'` with a non-empty name and plausible email; use a quoted
+value so the intended marker is explicit. Collective authors also accept YAML
+boolean markers (unquoted `yes` / `no`), normalized to JATS `yes` / `no`.
+This is checked before conversion or
+packaging. The generated main-article XML must independently pass `WGN-027` in
+profile 1.4.5, including when an existing package is checked again before
+submission. Submitter and reviewer flags cannot replace a main-article
+corresponding author.
 
 ## Automated benchmarking workflow policy
 
@@ -192,6 +202,8 @@ four-or-more source authors are truncated correctly.
 | `1.4.1` | 2026-09-03 | Clarified that the competing-interests statement refers specifically to the Automated Benchmarking peer-review report, following production rendering that also surfaced the footnote on the main article page. |
 | `1.4.2` | 2026-09-04 | Restricted the Automated Benchmarking BUSCO decision and prose to the assembly proposed as the reference genome, while retaining reference-assembly QV for EBP and combined *k*-mer completeness for Merqury. |
 | `1.4.3` | 2026-09-16 | Added *k*-mer completeness greater than 90% as a fourth Automated Benchmarking gate for all taxa, requiring the combined value for multiple haplotypes. |
+| `1.4.4` | 2026-11-03 | Requires a main-article personal corresponding author with exactly `corresp="yes"` and a direct plausible email; rejects malformed main-author markers. Historical profiles remain unchanged. |
+| `1.4.5` | 2026-11-06 | Accepts personal or collective main-article corresponding authors with a non-empty name and direct plausible email. Profile 1.4.4 retains its historical personal-only requirement. |
 
 ## Versioning rule
 

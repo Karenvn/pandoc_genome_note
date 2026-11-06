@@ -26,8 +26,9 @@
           <name><surname>Sanger</surname><given-names>Tree of Life Team</given-names></name>
           <email>tol-genome-note@sanger.ac.uk</email>
         </contrib>
-        <contrib contrib-type="author">
+        <contrib contrib-type="author" corresp="yes">
           <name><surname>Example</surname><given-names>Ada</given-names></name>
+          <email>ada@example.org</email>
           <role content-type="http://credit.niso.org/">Investigation</role>
         </contrib>
         <contrib contrib-type="author"><collab>Example Collective Author</collab></contrib>

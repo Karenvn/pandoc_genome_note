@@ -28,7 +28,8 @@ def merge_author_year_xrefs(txt: str) -> str:
 
     def repl(m: re.Match) -> str:
         name = m.group('name')
-        dot  = m.group('dot') or '.'
+        # The abbreviation may already end with a stop inside the italics.
+        dot = '' if name.endswith('.</italic>') else (m.group('dot') or '.')
         open_tag = m.group('xref_open')
         year = m.group('year')
         return f'{open_tag}{name}{dot} ({year})</xref>'

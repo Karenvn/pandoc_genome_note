@@ -34,7 +34,7 @@
 <email>tol-genome-note@sanger.ac.uk</email>
 </contrib>
 $for(author)$
-<contrib contrib-type="author" $if(author.corresp)$corresp="yes"
+<contrib contrib-type="author" $if(author.corresp)$corresp="$author.corresp$"
 $endif$>
 <name>
 <surname>$author.surname$</surname>
@@ -56,9 +56,31 @@ $endfor$
 </contrib>
 $endfor$
 $for(collab)$
-<contrib contrib-type="author" $if(collab.corresp)$corresp="yes"$endif$>
+<contrib contrib-type="author" $if(collab.corresp)$corresp="$collab.corresp$"$endif$>
 <collab>$collab.name$</collab>
 $if(collab.email)$<email>$collab.email$</email>$endif$
+</contrib>
+$endfor$
+$for(last-author)$
+<contrib contrib-type="author" $if(last-author.corresp)$corresp="$last-author.corresp$"
+$endif$>
+<name>
+<surname>$last-author.surname$</surname>
+<given-names>$last-author.given-names$</given-names>
+</name>
+$if(last-author.email)$
+<email>$last-author.email$</email>
+$endif$
+$if(last-author.orcid)$
+<uri content-type="orcid" xlink:href="https://orcid.org/$last-author.orcid$">https://orcid.org/$last-author.orcid$</uri>$endif$
+$if(last-author.roles)$
+$for(last-author.roles)$
+  <role content-type="http://credit.niso.org/">$if(last-author.roles.credit-name)$$last-author.roles.credit-name$$else$$last-author.roles.credit$$endif$</role>
+$endfor$
+$endif$
+$for(last-author.affiliation)$
+<xref ref-type="aff" rid="a$last-author.affiliation$">$last-author.affiliation$</xref>
+$endfor$
 </contrib>
 $endfor$
 $if(affiliation)$
@@ -71,7 +93,6 @@ $for(affiliation)$
     $endif$
     $if(affiliation.city)$  <city>$affiliation.city$</city>$endif$
     $if(affiliation.state)$ <state>$affiliation.state$</state>$endif$
-    $if(affiliation.postcode)$ <postal-code>$affiliation.postcode$</postal-code>$endif$
     $if(affiliation.country)$<country country="$affiliation.country$"/>$endif$
   </aff>
 $endfor$

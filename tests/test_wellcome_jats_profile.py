@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 
@@ -32,7 +33,10 @@ HISTORICAL_PROFILE_1_4_1_PATH = (
 HISTORICAL_PROFILE_1_4_2_PATH = (
     REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.4.2.json"
 )
-PROFILE_PATH = REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.4.3.json"
+HISTORICAL_PROFILE_1_4_3_PATH = (
+    REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.4.3.json"
+)
+PROFILE_PATH = REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.4.5.json"
 FIXTURE_PATH = (
     REPO_ROOT
     / "tests"
@@ -46,6 +50,7 @@ HISTORICAL_FIXTURE_1_3_PATH = FIXTURE_PATH.with_name("minimal-valid-1.3.0.xml")
 HISTORICAL_FIXTURE_1_4_PATH = FIXTURE_PATH.with_name("minimal-valid-1.4.0.xml")
 HISTORICAL_FIXTURE_1_4_1_PATH = FIXTURE_PATH.with_name("minimal-valid-1.4.1.xml")
 HISTORICAL_FIXTURE_1_4_2_PATH = FIXTURE_PATH.with_name("minimal-valid-1.4.2.xml")
+HISTORICAL_FIXTURE_1_4_3_PATH = FIXTURE_PATH.with_name("minimal-valid-1.4.3.xml")
 TEMPLATE_PATH = REPO_ROOT / "templates" / "tol_jats_publishing.xml"
 VALIDATOR_WRAPPER_PATH = REPO_ROOT / "bin" / "gn-jats-validate"
 
@@ -79,6 +84,9 @@ class ProfileValidationTests(unittest.TestCase):
         cls.historical_profile_1_4_2 = json.loads(
             HISTORICAL_PROFILE_1_4_2_PATH.read_text(encoding="utf-8")
         )
+        cls.historical_profile_1_4_3 = json.loads(
+            HISTORICAL_PROFILE_1_4_3_PATH.read_text(encoding="utf-8")
+        )
         cls.valid_xml = FIXTURE_PATH.read_text(encoding="utf-8")
         cls.historical_valid_xml = HISTORICAL_FIXTURE_PATH.read_text(
             encoding="utf-8"
@@ -96,6 +104,9 @@ class ProfileValidationTests(unittest.TestCase):
             encoding="utf-8"
         )
         cls.historical_valid_xml_1_4_2 = HISTORICAL_FIXTURE_1_4_2_PATH.read_text(
+            encoding="utf-8"
+        )
+        cls.historical_valid_xml_1_4_3 = HISTORICAL_FIXTURE_1_4_3_PATH.read_text(
             encoding="utf-8"
         )
 
@@ -161,7 +172,142 @@ class ProfileValidationTests(unittest.TestCase):
             text=True,
         )
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
-        self.assertIn("v1.4.3", completed.stdout)
+        self.assertIn("v1.4.5", completed.stdout)
+
+    def test_validator_default_uses_current_profile(self) -> None:
+        self.assertEqual(validator.parse_args([]).profile, PROFILE_PATH)
+
+    def test_missing_corresponding_author_is_rejected(self) -> None:
+        broken = self.valid_xml.replace(' corresp="yes"', "", 1)
+        self.assertIn("profile-corresponding-author-missing", self.error_codes(broken))
+
+    def test_corresp_no_does_not_satisfy_requirement(self) -> None:
+        broken = self.valid_xml.replace('corresp="yes"', 'corresp="no"', 1)
+        codes = self.error_codes(broken)
+        self.assertIn("profile-corresponding-author-missing", codes)
+        self.assertNotIn("profile-corresponding-author-marker", codes)
+
+    def test_malformed_corresp_values_are_rejected(self) -> None:
+        for marker in ("", "true", "false", "YES", "yes "):
+            with self.subTest(marker=marker):
+                broken = self.valid_xml.replace(
+                    'corresp="yes"', f'corresp="{marker}"', 1
+                )
+                codes = self.error_codes(broken)
+                self.assertIn("profile-corresponding-author-marker", codes)
+                self.assertIn("profile-corresponding-author-missing", codes)
+
+    def test_submitter_and_reviewer_flags_do_not_satisfy_requirement(self) -> None:
+        unmarked = self.valid_xml.replace(' corresp="yes"', "", 1)
+        misplaced_flags = (
+            (
+                '<contrib contrib-type="submitter">',
+                '<contrib contrib-type="submitter" corresp="yes">',
+            ),
+            (
+                '<contrib contrib-type="author"><name><surname>Benchmarking</surname>',
+                '<contrib contrib-type="author" corresp="yes">'
+                '<name><surname>Benchmarking</surname>',
+            ),
+        )
+        for old, new in misplaced_flags:
+            with self.subTest(contributor=old):
+                self.assertIn(
+                    "profile-corresponding-author-missing",
+                    self.error_codes(unmarked.replace(old, new, 1)),
+                )
+
+    def collective_correspondence_xml(self) -> str:
+        return self.valid_xml.replace(' corresp="yes"', "", 1).replace(
+            '<contrib contrib-type="author"><collab>Example Collective Author</collab>',
+            '<contrib contrib-type="author" corresp="yes">'
+            '<collab>Example Collective Author</collab><email>group@example.org</email>',
+            1,
+        )
+
+    def test_collective_correspondence_is_accepted(self) -> None:
+        self.assertEqual(self.error_codes(self.collective_correspondence_xml()), set())
+
+    def test_profile_1_4_4_preserves_personal_correspondence_requirement(self) -> None:
+        historical = json.loads(PROFILE_PATH.with_name("1.4.4.json").read_text())
+        codes = self.error_codes(self.collective_correspondence_xml(), historical)
+        self.assertIn("profile-corresponding-author-name", codes)
+        self.assertIn("profile-corresponding-author-missing", codes)
+
+    def test_collective_correspondence_requires_nonempty_name(self) -> None:
+        broken = self.collective_correspondence_xml().replace(
+            '<collab>Example Collective Author</collab>', '<collab> </collab>', 1
+        )
+        self.assertIn("profile-corresponding-author-name", self.error_codes(broken))
+
+    def test_collective_correspondence_requires_direct_plausible_email(self) -> None:
+        for email in ("", "group", "group@example", "group @example.org", "group@example.org "):
+            with self.subTest(email=email):
+                broken = self.collective_correspondence_xml().replace(
+                    '<email>group@example.org</email>', f'<email>{email}</email>', 1
+                )
+                codes = self.error_codes(broken)
+                self.assertIn("profile-corresponding-author-email", codes)
+                self.assertIn("profile-corresponding-author-missing", codes)
+
+    def test_corresponding_author_requires_nonempty_personal_name(self) -> None:
+        broken = self.valid_xml.replace(
+            '<name><surname>Example</surname><given-names>Ada</given-names></name>',
+            '<name><surname/><given-names/></name>',
+            1,
+        )
+        self.assertIn("profile-corresponding-author-name", self.error_codes(broken))
+
+    def test_corresponding_author_requires_direct_email(self) -> None:
+        for replacement in ("", '<xref ref-type="corresp" rid="c1"/>'):
+            with self.subTest(replacement=replacement):
+                broken = self.valid_xml.replace(
+                    '<email>ada@example.org</email>', replacement, 1
+                ).replace(
+                    '<custom-meta-group>',
+                    '<author-notes><corresp id="c1"><email>ada@example.org</email>'
+                    '</corresp></author-notes><custom-meta-group>',
+                    1,
+                )
+                self.assertIn(
+                    "profile-corresponding-author-email", self.error_codes(broken)
+                )
+
+    def test_corresponding_author_requires_plausible_email(self) -> None:
+        for email in (
+            "",
+            "ada",
+            "ada@example",
+            "ada@-example.org",
+            "ada@example..org",
+            " ada@example.org",
+            "ada@exam ple.org",
+        ):
+            with self.subTest(email=email):
+                broken = self.valid_xml.replace("ada@example.org", email, 1)
+                self.assertIn(
+                    "profile-corresponding-author-email", self.error_codes(broken)
+                )
+
+    def test_multiple_corresponding_authors_are_accepted(self) -> None:
+        changed = self.valid_xml.replace(
+            '<aff id="a1">',
+            '<contrib contrib-type="author" corresp="yes">'
+            '<name><surname>Final</surname><given-names>Ben</given-names></name>'
+            '<email>ben@example.org</email></contrib><aff id="a1">',
+            1,
+        )
+        self.assertEqual(self.error_codes(changed), set())
+
+    def test_final_author_after_collective_can_be_corresponding_author(self) -> None:
+        changed = self.valid_xml.replace(' corresp="yes"', "", 1).replace(
+            '<aff id="a1">',
+            '<contrib contrib-type="author" corresp="yes">'
+            '<name><surname>Final</surname><given-names>Ben</given-names></name>'
+            '<email>ben@example.org</email></contrib><aff id="a1">',
+            1,
+        )
+        self.assertEqual(self.error_codes(changed), set())
 
     def test_submitter_is_shared_team_identity(self) -> None:
         broken = self.valid_xml.replace(
@@ -170,6 +316,62 @@ class ProfileValidationTests(unittest.TestCase):
             1,
         )
         self.assertIn("profile-submitter", self.error_codes(broken))
+
+    def test_template_places_last_author_after_collectives(self) -> None:
+        source = """---
+title: Example
+author:
+  - given-names: First
+    surname: Author
+collab:
+  - name: Example Collective
+last-author:
+  - given-names: Final
+    surname: Author
+    email: final@example.org
+    corresp: 'yes'
+affiliation:
+  - id: '1'
+    organization: Example Institute
+    country: GB
+abstract: Example abstract.
+keywords: [example]
+---
+
+Example body.
+"""
+        completed = subprocess.run(
+            [
+                "pandoc",
+                "--wrap=none",
+                "--from=markdown",
+                "--to=jats",
+                f"--template={TEMPLATE_PATH}",
+            ],
+            input=source,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        root = ET.fromstring(completed.stdout)
+        contributors = root.findall(
+            './front/article-meta/contrib-group/contrib[@contrib-type="author"]'
+        )
+        self.assertEqual(
+            [
+                contributor.findtext("name/given-names")
+                or contributor.findtext("collab")
+                for contributor in contributors
+            ],
+            ["First", "Example Collective", "Final"],
+        )
+        self.assertEqual(contributors[-1].attrib.get("corresp"), "yes")
+        self.assertEqual(contributors[-1].findtext("email"), "final@example.org")
+        findings = []
+        validator.check_corresponding_authors(
+            findings, root.find("front/article-meta"), self.profile
+        )
+        self.assertEqual(findings, [])
 
     def test_gateway_area_comment_is_required(self) -> None:
         broken = self.valid_xml.replace(
@@ -493,6 +695,19 @@ class ProfileValidationTests(unittest.TestCase):
                 self.historical_profile_1_4_2,
             ),
             set(),
+        )
+
+    def test_profile_1_4_3_preserves_pre_corresponding_author_contract(self) -> None:
+        self.assertEqual(
+            self.error_codes(
+                self.historical_valid_xml_1_4_3,
+                self.historical_profile_1_4_3,
+            ),
+            set(),
+        )
+        self.assertIn(
+            "profile-corresponding-author-missing",
+            self.error_codes(self.historical_valid_xml_1_4_3),
         )
 
     def test_agreed_automated_review_wording_is_required(self) -> None:

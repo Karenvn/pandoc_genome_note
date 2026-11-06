@@ -251,6 +251,15 @@ end
 -- Create front-matter blocks from meta
 local function make_frontmatter(meta)
   local blocks = {}
+  local correspondence_emails = {}
+  local correspondence_seen = {}
+
+  local function add_correspondence_email(email)
+    if email ~= "" and not correspondence_seen[email] then
+      correspondence_seen[email] = true
+      table.insert(correspondence_emails, email)
+    end
+  end
 
   -- Affiliation lookup
   local aff_lut = build_aff_lookup(meta)
@@ -280,6 +289,7 @@ local function make_frontmatter(meta)
     local family = stringify(am.surname or "")
     local email  = stringify(am.email or "")
     local afids  = to_array(am.affiliation)  -- e.g. {"1","2"}
+    local corr   = is_yes(am.corresp)
 
     dbg("[inject] author:", given .. " " .. family, "affids=", table.concat(afids, ","))
 
@@ -299,6 +309,10 @@ local function make_frontmatter(meta)
         for _, s in ipairs(numeric) do table.insert(sup, sup_str(s)) end
         table.insert(line, pandoc.Str(table.concat(sup, "")))
       end
+    end
+    if corr then
+      table.insert(line, pandoc.Str("†"))
+      add_correspondence_email(email)
     end
     if email ~= "" then
       table.insert(line, pandoc.Space())
@@ -355,7 +369,7 @@ local function make_frontmatter(meta)
         table.insert(blocks, para_with_style({ pandoc.Str(COLLAB_HEADING_TEXT) }, STYLE_HEADING))
       end
 
-      local dagger = "† "
+      local dagger = "†"
       for _, c in ipairs(clist) do
         local nm, corr = "", false
         local em = ""
@@ -371,23 +385,82 @@ local function make_frontmatter(meta)
           if corr then table.insert(inl, pandoc.Str(dagger)) end
           table.insert(blocks, para_with_style(inl, STYLE_COLLAB))
         end
-      end
-
-      -- Single correspondence line (first collab with corresp: yes and email)
-      for _, c in ipairs(clist) do
-        if type(c) == "table" and is_yes(c.corresp) and c.email then
-          local em = stringify(c.email)
-          local line = {
-            pandoc.Str("† Correspondence: "),
-            pandoc.Str("<"),
-            pandoc.Link(em, "mailto:" .. em),
-            pandoc.Str(">")
-          }
-          table.insert(blocks, para_with_style(line, STYLE_CORRESP))
-          break
-        end
+        if corr then add_correspondence_email(em) end
       end
     end
+  end
+
+  -- Named final authors, rendered after the collaborator collectives.
+  do
+    local last_authors = normalize_meta_list(meta["last-author"])
+    for _, am in ipairs(last_authors) do
+      local given  = stringify(am["given-names"] or "")
+      local family = stringify(am.surname or "")
+      local email  = stringify(am.email or "")
+      local afids  = to_array(am.affiliation)
+      local corr   = is_yes(am.corresp)
+
+      dbg("[inject] last-author:", given .. " " .. family, "affids=", table.concat(afids, ","))
+
+      local line = {}
+      if given ~= "" then table.insert(line, pandoc.Str(given .. " ")) end
+      if family ~= "" then table.insert(line, pandoc.Str(family)) end
+      if SHOW_SUPERSCRIPTS and #afids > 0 then
+        local numeric = {}
+        for _, id in ipairs(afids) do
+          local s = tostring(id)
+          if s:match("^%d+$") then table.insert(numeric, s) end
+        end
+        if #numeric > 0 then
+          local sup = {}
+          for _, s in ipairs(numeric) do table.insert(sup, sup_str(s)) end
+          table.insert(line, pandoc.Str(table.concat(sup, "")))
+        end
+      end
+      if corr then
+        table.insert(line, pandoc.Str("†"))
+        add_correspondence_email(email)
+      end
+      if email ~= "" then
+        table.insert(line, pandoc.Space())
+        table.insert(line, pandoc.Str("<"))
+        table.insert(line, pandoc.Link(email, "mailto:" .. email))
+        table.insert(line, pandoc.Str(">"))
+      end
+      table.insert(blocks, para_with_style(line, STYLE_NAME))
+
+      local role_data = am.roles or am.role
+      local roles = extract_roles(role_data)
+      if #roles > 0 then
+        table.insert(blocks, para_with_style({ pandoc.Str("Roles: " .. table.concat(roles, "; ")) }, STYLE_ROLE))
+      end
+
+      if SHOW_PER_AUTHOR_AFF and #afids > 0 then
+        local affs = {}
+        for _, id in ipairs(afids) do
+          local key = stringify(id); key = tostring(tonumber(key) or key)
+          if aff_lut[key] and aff_lut[key] ~= "" then
+            table.insert(affs, aff_lut[key])
+          elseif key:match("^%d+$") then
+            table.insert(affs, "[" .. key .. "]")
+          else
+            table.insert(affs, key)
+          end
+        end
+        table.insert(blocks, para_with_style({ pandoc.Str("Affiliation: " .. table.concat(affs, " ; ")) }, STYLE_AFFIL))
+      end
+    end
+  end
+
+  if #correspondence_emails > 0 then
+    local line = { pandoc.Str("† Correspondence: ") }
+    for i, email in ipairs(correspondence_emails) do
+      if i > 1 then table.insert(line, pandoc.Str("; ")) end
+      table.insert(line, pandoc.Str("<"))
+      table.insert(line, pandoc.Link(email, "mailto:" .. email))
+      table.insert(line, pandoc.Str(">"))
+    end
+    table.insert(blocks, para_with_style(line, STYLE_CORRESP))
   end
 
   -- Affiliations legend (optional)

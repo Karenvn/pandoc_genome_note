@@ -195,7 +195,11 @@ class UliBenchmarkPolicyTests(unittest.TestCase):
             (note / "PRJEB96678_context.json").write_text(json.dumps(
                 uli_context(extraction_container_yield_ng=None)
             ))
-            (note / "ilAcoSubp1.md").write_text("---\ntitle: Test\n---\n")
+            (note / "ilAcoSubp1.md").write_text(
+                "---\ntitle: Test\nauthor:\n  - given-names: Test\n"
+                "    surname: Author\n    email: test@example.org\n"
+                "    corresp: 'yes'\n---\n"
+            )
             with patch.object(batch, "validate_personal_author_emails"), \
                     patch.object(batch, "check_public_records") as public, \
                     patch.object(batch, "run_command") as command, \

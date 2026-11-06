@@ -40,6 +40,7 @@ ACOMPSIA_CONTEXT = {
     "sequencing_assembly_run_accessions": "ERR15499529; ERR15500488",
     "hap1_accession": "GCA_976986875.1",
     "hap2_accession": "GCA_976986855.1",
+    "kingdom_taxid": 33208,
     "lineage": "Eukaryota; Metazoa; Arthropoda; Insecta; Lepidoptera",
     "ebp_metric": "7.C.Q69",
     "ebp_reference_standard": "6.C.Q40",
@@ -71,6 +72,7 @@ ROSA_AGRESTIS_CONTEXT = {
     ),
     "hap1_accession": "GCA_964662855.1",
     "hap2_accession": "GCA_964662835.1",
+    "kingdom_taxid": 33090,
     "lineage": "Eukaryota; Viridiplantae; Streptophyta; Rosa; Rosa agrestis",
     "ebp_metric": "6.C.Q67",
     "ebp_reference_standard": "6.C.Q40",
@@ -91,6 +93,199 @@ ROSA_AGRESTIS_CONTEXT = {
 
 
 class BatchWorkflowTests(unittest.TestCase):
+    def validate_author_source(self, frontmatter: str) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            markdown = Path(directory) / "example.md"
+            markdown.write_text(
+                f"---\n{frontmatter.strip()}\n---\n\nExample body.\n",
+                encoding="utf-8",
+            )
+            batch.validate_personal_author_emails(markdown, "example-note")
+
+    def test_all_personal_authors_have_valid_emails(self) -> None:
+        self.validate_author_source(
+            """
+author:
+  - given-names: First
+    surname: Author
+    email: first.author@example.org
+  - given-names: Second
+    surname: Author
+    email: second+notes@example.ac.uk
+last-author:
+  - given-names: Final
+    surname: Author
+    email: final.author@example.com
+"""
+        )
+
+    def test_personal_author_missing_email_field_is_rejected(self) -> None:
+        with self.assertRaisesRegex(
+            batch.WorkflowError, r'example-note:.*author #1 "Missing Email".*missing'
+        ):
+            self.validate_author_source(
+                """
+author:
+  - given-names: Missing
+    surname: Email
+"""
+            )
+
+    def test_personal_author_null_email_is_rejected(self) -> None:
+        with self.assertRaisesRegex(
+            batch.WorkflowError, r'author #1 "Null Email".*missing'
+        ):
+            self.validate_author_source(
+                """
+author:
+  - given-names: 'Null'
+    surname: Email
+    email: null
+"""
+            )
+
+    def test_personal_author_empty_quoted_email_is_rejected(self) -> None:
+        with self.assertRaisesRegex(
+            batch.WorkflowError, r'author #1 "Empty Email".*missing'
+        ):
+            self.validate_author_source(
+                """
+author:
+  - given-names: Empty
+    surname: Email
+    email: ''
+"""
+            )
+
+    def test_personal_author_whitespace_only_email_is_rejected(self) -> None:
+        with self.assertRaisesRegex(
+            batch.WorkflowError, r'author #1 "Whitespace Email".*missing'
+        ):
+            self.validate_author_source(
+                """
+author:
+  - given-names: Whitespace
+    surname: Email
+    email: '   '
+"""
+            )
+
+    def test_personal_author_malformed_email_is_rejected(self) -> None:
+        with self.assertRaisesRegex(
+            batch.WorkflowError,
+            r'author #1 "Malformed Email".*plausible local@domain',
+        ):
+            self.validate_author_source(
+                """
+author:
+  - given-names: Malformed
+    surname: Email
+    email: not-an-email
+"""
+            )
+
+    def test_personal_author_email_containing_whitespace_is_rejected(self) -> None:
+        with self.assertRaisesRegex(
+            batch.WorkflowError, r'author #1 "Spaced Email".*containing whitespace'
+        ):
+            self.validate_author_source(
+                """
+author:
+  - given-names: Spaced
+    surname: Email
+    email: spaced @example.org
+"""
+            )
+
+    def test_personal_author_email_containing_a_line_break_is_rejected(self) -> None:
+        with self.assertRaisesRegex(
+            batch.WorkflowError, r'author #1 "Broken Email".*containing whitespace'
+        ):
+            self.validate_author_source(
+                """
+author:
+  - given-names: Broken
+    surname: Email
+    email: "first@example.org\\nsecond@example.org"
+"""
+            )
+
+    def test_one_missing_email_among_several_authors_is_identified(self) -> None:
+        with self.assertRaisesRegex(
+            batch.WorkflowError, r'author #2 "Second Author".*missing'
+        ):
+            self.validate_author_source(
+                """
+author:
+  - given-names: First
+    surname: Author
+    email: first@example.org
+  - given-names: Second
+    surname: Author
+  - given-names: Third
+    surname: Author
+    email: third@example.org
+"""
+            )
+
+    def test_last_author_without_an_email_is_rejected(self) -> None:
+        with self.assertRaisesRegex(
+            batch.WorkflowError, r'last-author #1 "Final Author".*missing'
+        ):
+            self.validate_author_source(
+                """
+author:
+  - given-names: First
+    surname: Author
+    email: first@example.org
+last-author:
+  - given-names: Final
+    surname: Author
+"""
+            )
+
+    def test_collective_authors_remain_valid_without_emails(self) -> None:
+        self.validate_author_source(
+            """
+collab:
+  - name: Example Genome Collective
+  - name: Another Collective
+"""
+        )
+
+    def test_prepare_note_checks_author_emails_before_jats_or_packaging(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            note_dir = root / "Acompsia_subpunctella"
+            note_dir.mkdir()
+            (note_dir / "PRJEB96678_context.json").write_text(
+                json.dumps(ACOMPSIA_CONTEXT), encoding="utf-8"
+            )
+            (note_dir / "ilAcoSubp1.md").write_text(
+                """---
+author:
+  - given-names: Missing
+    surname: Email
+---
+""",
+                encoding="utf-8",
+            )
+            output = root / "_wor_output"
+            with patch.object(batch, "run_command") as run_command:
+                with self.assertRaisesRegex(
+                    batch.WorkflowError,
+                    r'Acompsia_subpunctella \(ilAcoSubp1\):.*"Missing Email"',
+                ):
+                    batch.prepare_note(
+                        note_dir,
+                        output,
+                        {},
+                        check_public=False,
+                        gateway_area="Project Psyche",
+                    )
+            run_command.assert_not_called()
+            self.assertFalse((output / "ilAcoSubp1").exists())
+
     def test_api_password_uses_environment_when_set(self) -> None:
         with patch.dict(batch.os.environ, {"TEST_WOR_PASSWORD": "from-env"}):
             with patch.object(batch.getpass, "getpass") as prompt:
@@ -316,15 +511,16 @@ class BatchWorkflowTests(unittest.TestCase):
         with self.assertRaisesRegex(batch.WorkflowError, "passing Genome Notes only"):
             batch.evaluate_reported_metrics(record)
 
-    def test_plantae_detection_accepts_kingdom_name_and_taxid(self) -> None:
-        self.assertTrue(batch.context_is_plantae({"kingdom": "Plantae"}))
-        self.assertTrue(batch.context_is_plantae({"kingdom": "Viridiplantae"}))
+    def test_plantae_detection_uses_required_kingdom_taxid(self) -> None:
         self.assertTrue(batch.context_is_plantae({"kingdom_taxid": 33090}))
-        self.assertFalse(
-            batch.context_is_plantae(
-                {"lineage": "Eukaryota; Metazoa; Arthropoda; Insecta"}
-            )
-        )
+        self.assertTrue(batch.context_is_plantae({"kingdom_taxid": "33090"}))
+        self.assertFalse(batch.context_is_plantae({"kingdom_taxid": 33208}))
+        for context in ({}, {"kingdom_taxid": None}, {"kingdom_taxid": "Plantae"}):
+            with self.subTest(context=context):
+                with self.assertRaisesRegex(
+                    batch.WorkflowError, "numeric kingdom_taxid"
+                ):
+                    batch.context_is_plantae(context)
 
     def test_high_duplication_does_not_fail_when_single_copy_busco_passes(self) -> None:
         context = dict(ACOMPSIA_CONTEXT)
@@ -401,6 +597,7 @@ class BatchWorkflowTests(unittest.TestCase):
             "sequencing_assembly_run_accessions": "ERR1",
             "prim_accession": "GCA_000000001.1",
             "alt_accession": "GCA_000000002.1",
+            "kingdom_taxid": 33208,
             "ebp_metric": "6.C.Q40",
             "ebp_reference_standard": "6.C.Q40",
             "combined_kmer_completeness": 97.5,
@@ -409,7 +606,6 @@ class BatchWorkflowTests(unittest.TestCase):
             "BUSCO_d": 1.0,
             "BUSCO_lineage": "metazoa_odb10",
             "btk_busco_version": "5.7.1",
-            "busco_version": "5.5.0",
         }
         record = batch.build_record(context, {})
         rendered = batch.render_benchmarking(record)
@@ -421,24 +617,18 @@ class BatchWorkflowTests(unittest.TestCase):
         )
         self.assertIn("version: 5.7.1; lineage dataset: metazoa_odb10.", rendered)
 
-    def test_reference_haplotype_metadata_stays_with_its_scores(self) -> None:
+    def test_reference_haplotype_metadata_is_read_directly(self) -> None:
         context = dict(ACOMPSIA_CONTEXT)
         context.update(
             assembly_name=context["hap2_assembly_name"],
             hap2_BUSCO_lineage="insecta_odb10",
             hap2_btk_busco_version="5.8.3",
-            BUSCO_lineage="lepidoptera_odb10",
-            btk_busco_version="5.7.1",
-            local_busco_version="5.7.1; 6.1.0",
-            alg_reported_busco_dataset="arthropoda_odb10",
         )
         record = batch.build_record(context, {})
         rendered = batch.render_benchmarking(record)
         self.assertIn("Haplotype 2, which is proposed as the reference assembly", rendered)
         self.assertIn("version: 5.8.3; lineage dataset: insecta_odb10.", rendered)
         self.assertNotIn("lepidoptera_odb10", rendered)
-        self.assertNotIn("arthropoda_odb10", rendered)
-        self.assertNotIn("6.1.0", rendered)
         evidence = batch.asdict(record)["busco"][0]
         self.assertEqual(evidence["lineage"], "insecta_odb10")
         self.assertEqual(evidence["version"], "5.8.3")
@@ -446,59 +636,18 @@ class BatchWorkflowTests(unittest.TestCase):
         self.assertEqual(checked["lineage"], "insecta_odb10")
         self.assertEqual(checked["version"], "5.8.3")
 
-    def test_legacy_haplotype_1_can_use_global_assessment_metadata(self) -> None:
-        context = dict(ACOMPSIA_CONTEXT)
-        context.pop("hap1_BUSCO_lineage")
-        context.pop("hap1_btk_busco_version")
-        context.update(BUSCO_lineage="lepidoptera_odb10", busco_version="5.5.0")
-        metric = batch.context_busco(context)[0]
-        self.assertEqual((metric.lineage, metric.version), ("lepidoptera_odb10", "5.5.0"))
-
-    def test_conflicting_global_dataset_cannot_supply_a_version(self) -> None:
-        context = dict(ACOMPSIA_CONTEXT)
-        context.pop("hap1_btk_busco_version")
-        context.update(BUSCO_lineage="metazoa_odb10", btk_busco_version="5.5.0")
-        metric = batch.context_busco(context)[0]
-        self.assertEqual(metric.lineage, "lepidoptera_odb10")
-        self.assertEqual(metric.version, "")
-
-    def test_local_software_metadata_cannot_supply_missing_assessment_version(self) -> None:
-        for local_version in ("5.7.1", "5.7.1; 6.1.0"):
-            with self.subTest(local_version=local_version):
-                context = dict(ACOMPSIA_CONTEXT)
-                context.pop("hap1_btk_busco_version")
-                context.update(
-                    BUSCO_lineage="lepidoptera_odb10",
-                    busco_version=local_version,
-                    local_busco_version=local_version,
-                )
-                metric = batch.context_busco(context)[0]
-                self.assertEqual(metric.lineage, "lepidoptera_odb10")
-                self.assertEqual(metric.version, "")
-                # Even legacy contexts without the local provenance marker
-                # cannot identify one assessment version from a version list.
-                if ";" in local_version:
-                    context.pop("local_busco_version")
-                    self.assertEqual(batch.context_busco(context)[0].version, "")
-
     def test_missing_reference_metadata_is_reported_without_a_new_gate(self) -> None:
         context = dict(ACOMPSIA_CONTEXT)
         context.update(
             assembly_name=context["hap2_assembly_name"],
             hap2_BUSCO_lineage=None,
             hap2_btk_busco_version="N/A",
-            BUSCO_lineage="lepidoptera_odb10",
-            btk_busco_version="5.7.1",
-            local_busco_version="6.1.0",
-            alg_reported_busco_dataset="arthropoda_odb10",
         )
         record = batch.build_record(context, {})
         self.assertTrue(batch.evaluate_reported_metrics(record)["busco_passed"])
         rendered = batch.render_benchmarking(record)
         self.assertIn("version: not reported; lineage dataset: not reported.", rendered)
         self.assertNotIn("lepidoptera_odb10", rendered)
-        self.assertNotIn("arthropoda_odb10", rendered)
-        self.assertNotIn("6.1.0", rendered)
 
     def test_overridden_scores_do_not_inherit_unrelated_metadata(self) -> None:
         record = batch.build_record(ACOMPSIA_CONTEXT, {"busco": [{
@@ -630,8 +779,15 @@ class BatchWorkflowTests(unittest.TestCase):
             root = Path(directory)
             xml = root / "xxExaSpec1.xml"
             package = root / "xxExaSpec1.zip"
-            xml.write_text("<article/>", encoding="utf-8")
-            package.write_bytes(b"zip")
+            xml.write_text(
+                (REPO_ROOT / "tests/fixtures/wellcome-genome-notes/minimal-valid.xml")
+                .read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            with zipfile.ZipFile(package, "w") as archive:
+                archive.write(xml, xml.name)
+                archive.writestr("figure1.gif", b"GIF89a")
+                archive.writestr("figure1.tif", b"II*\x00")
             record = batch.build_record(ACOMPSIA_CONTEXT, {})
             prepared = batch.PreparedNote(
                 source_dir=root,

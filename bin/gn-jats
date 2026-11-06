@@ -40,7 +40,7 @@ if [[ "$gateway_area" == *$'\n'* || "$gateway_area" == *$'\r'* || "$gateway_area
   exit 2
 fi
 
-intermediate="$(mktemp "${TMPDIR:-/tmp}/gn-jats.XXXXXX.xml")"
+intermediate="$(mktemp "${TMPDIR:-/tmp}/gn-jats.XXXXXX")"
 trap 'rm -f "$intermediate"' EXIT
 
 (

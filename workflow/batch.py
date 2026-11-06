@@ -13,6 +13,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -28,6 +29,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree as ET
+from xml.parsers import expat
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -35,9 +37,16 @@ DEFAULT_CONFIG = REPO_ROOT / "config" / "batch.toml"
 BENCHMARK_TEMPLATE = REPO_ROOT / "templates" / "automated_benchmarking.xml"
 GN_JATS = REPO_ROOT / "bin" / "gn-jats"
 GN_JATS_VALIDATE = REPO_ROOT / "bin" / "gn-jats-validate"
-PROFILE_PATH = REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.4.3.json"
+PROFILE_PATH = REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.4.5.json"
 ENA_ACCESSION_URL = "https://www.ebi.ac.uk/ena/browser/api/xml/{accession}"
 EXPECTED_API_USERNAME = "tol-genome-note@sanger.ac.uk"
+JATS_DTD_PUBLIC_ID = (
+    "-//NLM//DTD JATS (Z39.96) Journal Publishing DTD v1.2 20190208//EN"
+)
+JATS_DTD_SYSTEM_IDS = {
+    f"{scheme}://jats.nlm.nih.gov/publishing/1.2/JATS-journalpublishing1.dtd"
+    for scheme in ("http", "https")
+}
 DEFAULT_EBP_STANDARD = "6.C.Q40"
 ULI_EBP_STANDARD = "5.C.Q40"
 EBP_POLICY_VERSION = "2026-10-10"
@@ -395,6 +404,65 @@ def validate_personal_author_emails(
         )
 
 
+def validate_corresponding_author(
+    markdown: Path, note_label: str | None = None
+) -> None:
+    """Require a named personal or collective corresponding author with an email."""
+    label = note_label or markdown.stem
+    metadata = load_pandoc_metadata(markdown, label)
+    corresponding = 0
+    errors: list[str] = []
+    for field in ("author", "last-author", "collab"):
+        for index, entry in enumerate(personal_author_entries(metadata, field), 1):
+            if not isinstance(entry, dict) or entry.get("t") != "MetaMap":
+                continue
+            author = entry.get("c", {})
+            marker = author.get("corresp")
+            if marker is None:
+                continue
+            if field == "collab" and marker.get("t") == "MetaBool":
+                value = "yes" if marker.get("c") else "no"
+            else:
+                value = pandoc_meta_text(marker)
+            if value not in {"yes", "no"}:
+                errors.append(
+                    f"{field} #{index} has an invalid corresp value; "
+                    "use the quoted string 'yes' or 'no'"
+                )
+            elif value == "yes":
+                if field == "collab":
+                    name = pandoc_meta_text(author.get("name")).strip()
+                    name_kind = "collective"
+                else:
+                    name = " ".join(
+                        pandoc_meta_text(author.get(key)).strip()
+                        for key in ("given-names", "surname")
+                    ).strip()
+                    name_kind = "personal"
+                email = pandoc_meta_text(author.get("email"))
+                valid_email = bool(EMAIL_PATTERN.fullmatch(email))
+                if not name:
+                    errors.append(
+                        f"{field} #{index} is marked corresponding but has no {name_kind} name"
+                    )
+                if not valid_email:
+                    errors.append(
+                        f"{field} #{index} is marked corresponding but must have a "
+                        "plausible email without whitespace"
+                    )
+                if name and valid_email:
+                    corresponding += 1
+    if not corresponding:
+        errors.append(
+            "at least one personal or collective author in author:, last-author: "
+            "or collab: must have corresp: 'yes' and an email; submitter entries do not count"
+        )
+    if errors:
+        raise WorkflowError(
+            f"{label}: corresponding author validation failed: " + "; ".join(errors)
+        )
+
+
 def context_run_accessions(context: dict[str, Any]) -> list[str]:
     runs = split_accessions(
         context.get("sequencing_assembly_run_accessions"), r"ERR\d+"
@@ -593,7 +661,12 @@ def context_busco_metadata(
     return {
         "lineage": busco_metadata_text(context.get(f"{prefix}BUSCO_lineage")),
         "version": busco_metadata_text(
-            context.get(f"{prefix}btk_busco_version")
+            # Scores may come from a newer assessment than the BlobToolKit run.
+            # Use the legacy field only when assessment metadata is absent;
+            # an explicitly unknown assessment version must stay unknown.
+            context.get(
+                f"{prefix}busco_version", context.get(f"{prefix}btk_busco_version")
+            )
         ),
     }
 
@@ -1335,31 +1408,108 @@ def post_file(
         connection.close()
 
 
-def validate_dtd(article_xml: Path, config: dict[str, Any], output: Path) -> dict[str, Any]:
-    endpoint = str(config["validation"]["dtd_endpoint"])
-    timeout = int(config["validation"].get("timeout_seconds", 180))
-    status, _, body = post_file(
-        endpoint, "xml", article_xml, timeout, content_type="application/xml"
-    )
+def local_dtd_resources(config: dict[str, Any]) -> tuple[Path, dict[str, Any], str]:
+    """Require the complete, checksummed local schema before preparing a batch."""
+    directory = Path(config["validation"].get(
+        "jats4r_directory", ".deps/jats4r-validator"
+    ))
+    if not directory.is_absolute():
+        directory = REPO_ROOT / directory
+    schema_dir = directory / "jats/src/niso-jats/publishing/1.2"
+    hint = "Run bin/gn-setup-dtd to install the local JATS 1.2 DTD files."
     try:
-        response = json.loads(body.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise WorkflowError(
-            f"DTD validator returned HTTP {status} with non-JSON content"
-        ) from exc
+        manifest = json.loads((schema_dir / "gn-dtd-manifest.json").read_text())
+        files = manifest["files"]
+        if manifest["jats_version"] != "1.2" or not files:
+            raise ValueError("missing JATS 1.2 schema inventory")
+        for name, expected in files.items():
+            path = (schema_dir / name).resolve()
+            if not path.is_relative_to(schema_dir.resolve()):
+                raise ValueError(f"invalid schema path: {name}")
+            if sha256_file(path) != expected:
+                raise ValueError(f"schema checksum mismatch: {name}")
+        for required in ("JATS-journalpublishing1.dtd", "gn-catalog.xml"):
+            if required not in files:
+                raise ValueError(f"schema inventory is missing {required}")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise WorkflowError(f"Local DTD setup is missing or damaged: {exc}. {hint}") from exc
+    executable = shutil.which("xmllint")
+    if not executable:
+        raise WorkflowError("Local DTD validation requires xmllint (libxml2) on PATH.")
+    return schema_dir.resolve(), manifest, executable
+
+
+def check_jats_doctype(article_xml: Path) -> None:
+    """Read the real XML declaration, ignoring DOCTYPE text inside comments."""
+    class HeaderRead(Exception):
+        pass
+
+    declaration: tuple[str, str | None, str | None, int] | None = None
+
+    def doctype(name: str, system: str | None, public: str | None, internal: int):
+        nonlocal declaration
+        declaration = (name, system, public, internal)
+        raise HeaderRead
+
+    def root(*_args):
+        raise HeaderRead
+
+    parser = expat.ParserCreate()
+    parser.StartDoctypeDeclHandler = doctype
+    parser.StartElementHandler = root
+    try:
+        with article_xml.open("rb") as handle:
+            parser.ParseFile(handle)
+    except HeaderRead:
+        pass
+    except expat.ExpatError as exc:
+        raise WorkflowError(f"Malformed XML header: {exc}") from exc
+    if declaration is None:
+        raise WorkflowError("JATS DTD validation requires a DOCTYPE declaration.")
+    name, system, public, internal = declaration
+    if name != "article" or public != JATS_DTD_PUBLIC_ID or system not in JATS_DTD_SYSTEM_IDS:
+        raise WorkflowError("Unsupported DOCTYPE: expected JATS Journal Publishing 1.2 (MathML 2).")
+    if internal:
+        raise WorkflowError("Internal DTD subsets are not supported; use the unmodified JATS 1.2 DTD.")
+
+
+def validate_dtd(article_xml: Path, config: dict[str, Any], output: Path) -> dict[str, Any]:
+    schema_dir, manifest, executable = local_dtd_resources(config)
+    timeout = int(config["validation"].get("timeout_seconds", 180))
     report = {
         "generated_at": utc_now(),
-        "endpoint": endpoint,
-        "http_status": status,
+        "mode": "local",
+        "validator": "xmllint",
+        "validator_executable": executable,
+        "schema_directory": str(schema_dir),
+        "schema_provenance": manifest,
         "xml": str(article_xml.resolve()),
         "xml_sha256": sha256_file(article_xml),
-        "errors": response.get("errors", []),
+        "exit_code": None,
+        "passed": False,
+        "errors": [],
     }
+    try:
+        check_jats_doctype(article_xml)
+        environment = os.environ.copy()
+        environment["XML_CATALOG_FILES"] = (schema_dir / "gn-catalog.xml").as_uri()
+        completed = subprocess.run(
+            [executable, "--nonet", "--noout", "--valid", str(article_xml.resolve())],
+            env=environment, capture_output=True, text=True, timeout=timeout, check=False,
+        )
+        report["exit_code"] = completed.returncode
+        report["diagnostics"] = completed.stdout + completed.stderr
+        if completed.returncode:
+            report["errors"] = [completed.stderr.strip() or completed.stdout.strip()
+                                or f"xmllint exited with status {completed.returncode}"]
+        else:
+            report["passed"] = True
+    except (WorkflowError, OSError, subprocess.TimeoutExpired) as exc:
+        report["errors"] = [str(exc)]
     output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    if status != 200 or report["errors"]:
+    if not report["passed"]:
         raise WorkflowError(
-            f"JATS DTD validation failed with HTTP {status} and "
-            f"{len(report['errors'])} error(s); see {output}"
+            f"Local JATS DTD validation failed: {report['errors'][0]}\nSee {output}"
         )
     return report
 
@@ -1377,6 +1527,7 @@ def prepare_note(
     validate_personal_author_emails(
         markdown, f"{note_dir.name} ({record.tolid})"
     )
+    validate_corresponding_author(markdown, f"{note_dir.name} ({record.tolid})")
     output_dir = batch_output / record.tolid
     output_dir.mkdir(parents=True, exist_ok=True)
     benchmark_xml = output_dir / f"{record.tolid}.benchmarking.xml"
@@ -1574,6 +1725,22 @@ def submit_note(
     config: dict[str, Any],
     password: str,
 ) -> tuple[dict[str, Any], Path]:
+    # Validate the bytes about to be uploaded, even if an older report passed.
+    # Keep failures outside the transport try: no request or API receipt exists yet.
+    run_command(
+        [
+            str(GN_JATS_VALIDATE),
+            str(prepared.article_xml),
+            str(prepared.package_zip),
+            "--json-out",
+            str(prepared.preflight_json),
+        ],
+        prepared.source_dir,
+        prepared.output_dir / "pre-submit-preflight.log",
+    )
+    prepared.profile_report = json.loads(
+        prepared.preflight_json.read_text(encoding="utf-8")
+    )
     api = config["api"]
     endpoint = str(api["endpoint"])
     username = str(api["username"])
@@ -1730,6 +1897,7 @@ def main(argv: list[str]) -> int:
         batch_dir = args.batch.resolve()
         batch_settings = load_batch_settings(batch_dir)
         note_dirs = discover_note_dirs(batch_dir)
+        local_dtd_resources(config)
     except WorkflowError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2

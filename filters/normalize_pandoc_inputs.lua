@@ -1,7 +1,8 @@
 -- Combined pre-processing filter for Markdown -> JATS workflows.
 -- 1) Promote table IDs from semantic caption tokens such as
 --    "{#tbl:assembly-statistics}" to table attrs.
--- 2) Preserve BibTeX \textit{...}/\emph{...} through element_citations by
+-- 2) Normalize collective correspondence booleans to JATS yes/no strings.
+-- 3) Preserve BibTeX \textit{...}/\emph{...} through element_citations by
 --    rewriting to neutral markers in temporary .bib files.
 
 local stringify = pandoc.utils.stringify
@@ -79,14 +80,31 @@ local function write_temp_bib(src_path)
   return tmp
 end
 
+-- YAML parses unquoted yes/no as booleans. Preserve the established collective
+-- author syntax while emitting the exact yes/no values required by JATS.
+local function normalize_collective_correspondence(meta)
+  local collabs = meta.collab
+  if not collabs then return end
+  local t = ptype(collabs)
+  local entries = (t == "List" or t == "MetaList") and collabs or {collabs}
+  for i, entry in ipairs(entries) do
+    if type(entry) == "table" and type(entry.corresp) == "boolean" then
+      entry.corresp = pandoc.MetaString(entry.corresp and "yes" or "no")
+      entries[i] = entry
+    end
+  end
+  meta.collab = (t == "List" or t == "MetaList") and entries or entries[1]
+end
+
 function Meta(meta)
+  normalize_collective_correspondence(meta)
   if not meta.bibliography then
-    return nil
+    return meta
   end
 
   local bib_paths = meta_to_paths(meta.bibliography)
   if #bib_paths == 0 then
-    return nil
+    return meta
   end
 
   local out = {}

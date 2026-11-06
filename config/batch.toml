@@ -5,7 +5,7 @@ password_env = "WOR_API_PASSWORD"
 timeout_seconds = 180
 
 [validation]
-dtd_endpoint = "https://jats-validator.hubmed.org/dtd/"
+jats4r_directory = ".deps/jats4r-validator"
 timeout_seconds = 180
 
 [tracker]

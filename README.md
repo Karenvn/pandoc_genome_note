@@ -10,6 +10,7 @@ The main function of this repo has become the production of JATS-XML, benchmarki
 - [Pandoc](https://pandoc.org/) 3.x
 - [pandoc-crossref](https://github.com/lierdakil/pandoc-crossref)
 - [panflute](https://github.com/sergiocorreia/panflute) (`pip install panflute`)
+- `git` and `xmllint` (libxml2), for local JATS DTD validation
 - XeLaTeX (for PDF output)
 
 
@@ -69,7 +70,7 @@ The filters must be applied in the given order to render correct JATS-XML.
    profile; `gn-jats` stops with a non-zero status if this preflight fails.
 
 The current publisher-specific contract is
-`profiles/wellcome-genome-notes/1.4.3.json`. Its provenance and human-readable
+`profiles/wellcome-genome-notes/1.4.5.json`. Its provenance and human-readable
 rule register are in `profiles/wellcome-genome-notes/RULES.md`. This profile is
 an additional check and does not replace ordinary JATS DTD validation.
 
@@ -201,10 +202,45 @@ gateway_area = "Project Psyche"
 As a local pre-submission source requirement, every personal contributor in
 the Markdown `author:` and `last-author:` metadata must have a non-empty,
 plausible email address. Addresses containing spaces or line breaks are
-rejected. Entries under `collab:` are collective authors and do not require an
-email. `gn-batch` applies this check in dry runs before JATS conversion and ZIP
+rejected. Entries under `collab:` are collective authors and require an email only
+when designated as corresponding. `gn-batch` applies this check in dry runs before JATS conversion and ZIP
 packaging; it is separate from the unchanged shared submitter email configured
 for WOR authentication.
+
+At least one personal author in `author:` or `last-author:`, or collective
+author in `collab:`, must be explicitly designated as a corresponding author. Use the quoted string
+`corresp: 'yes'` on that author's entry, alongside their email:
+
+```yaml
+last-author:
+  - given-names: Mark L.
+    surname: Blaxter
+    email: mb35@sanger.ac.uk
+    corresp: 'yes'
+```
+
+A collective corresponding author is also accepted:
+
+```yaml
+collab:
+  - name: Darwin Tree of Life Consortium
+    email: collective@example.org
+    corresp: 'yes'
+```
+
+For collective authors, unquoted YAML `corresp: yes` / `no` (booleans) are
+also accepted and normalized to JATS `yes` / `no`.
+
+Multiple corresponding authors are allowed. Each must have a non-empty personal
+or collective name and a plausible email. An email alone or the shared API
+submitter does not satisfy the requirement. Omit `corresp` for other authors or
+use `corresp: 'no'`; other values are rejected. `gn-batch` stops before public
+accession checks or packaging when this source requirement fails. Profile 1.4.5
+also accepts either a personal or collective main-article author with
+`corresp="yes"` and a plausible direct email in the generated XML. Immediately
+before every upload, including `--resubmit`, the workflow revalidates the current
+XML and ZIP and checks that the packaged XML matches. A previously passing
+report cannot bypass these checks.
 
 Keep one gateway area per batch. The generated JATS retains
 `gateway=treeoflife` and adds the comment e.g. `<!-- Gateway area: Project Psyche -->` beside that metadata for internal use by the journal. Generation fails if the batch setting is absent, empty, unsafe for an XML comment, or missing from the final JATS.
@@ -300,6 +336,38 @@ re-running the same command synchronises the receipt without resubmitting the
 package. A changed package with a previous accepted receipt is blocked unless
 `--resubmit` is given explicitly.
 
-DTD validation uses the configured remote JATS validator and therefore sends
-the generated article XML to that service. The API response, status and IDs are
-recorded, but authentication headers and passwords are never retained.
+### Local DTD validation
+
+Install the local DTD dependency once before running a batch:
+
+```bash
+bin/gn-setup-dtd
+```
+
+Setup clones the [JATS4R client validator](https://github.com/JATS4R/validator)
+at revision `8ac9312ad7653f71c9b2e42194e1d883edaecb4d` under
+`.deps/jats4r-validator/` and initializes its NCBI JATS schema submodule.
+The archived client and its pinned submodule lack the final JATS 1.2 release,
+so setup also installs the complete published
+[NLM JATS 1.2 Publishing / MathML 2 DTD bundle](https://public.nlm.nih.gov/projects/jats/publishing/1.2/)
+alongside the older schemas, checking its pinned SHA-256 checksum.
+The client's Java/browser/Schematron setup is not needed for this DTD check.
+
+`gn-batch` uses `xmllint --nonet --valid` and a local XML catalog to resolve
+the article's JATS 1.2 DOCTYPE and all DTD modules locally. The DTD check sends
+no manuscript XML to an external validator and has no remote fallback.
+ENA accession checks, live WOR submissions and Google tracking retain their
+existing network behavior. The WOR importer-profile checks still run as well.
+
+Both commands accept `--config /path/to/batch.toml`. Set
+`[validation].jats4r_directory` there to choose a different clone location;
+relative paths are resolved against this repository. Missing or changed schema
+files stop the batch before benchmarking; rerun setup to repair the installation.
+An unsupported DOCTYPE or an internal DTD subset fails validation rather than
+silently selecting a different schema. Supporting another JATS version requires
+installing and explicitly mapping that version first.
+
+Each `*.dtd-validation.json` records the local validator's exit status,
+diagnostics, XML checksum, pinned source revisions and DTD-file checksums.
+Validation errors still block submission. API response status and IDs are
+recorded separately; authentication headers and passwords are never retained.

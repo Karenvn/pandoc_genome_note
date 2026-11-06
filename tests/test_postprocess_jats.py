@@ -53,6 +53,44 @@ def output_author_group(xml_text: str) -> ET.Element:
     )
 
 
+class NarrativeCitationPunctuationTests(unittest.TestCase):
+    def test_etal_citation_has_one_stop_and_keeps_the_reference_link(self) -> None:
+        for italics, outside_stop in [
+            ("et al.", ""),
+            ("et al", "."),
+            ("et al", ""),
+            ("et al.", "."),
+        ]:
+            with self.subTest(italics=italics, outside_stop=outside_stop):
+                source = (
+                    "<article><body><p>Described by Gries "
+                    f"<italic>{italics}</italic>{outside_stop} "
+                    '(<xref ref-type="bibr" rid="ref-gries">2026</xref>).'
+                    "</p></body></article>"
+                )
+                output = run_postprocessor(source)
+                paragraph = ET.fromstring(output).find("./body/p")
+                self.assertEqual(
+                    "".join(paragraph.itertext()),
+                    "Described by Gries et al. (2026).",
+                )
+                citation = paragraph.find("xref")
+                self.assertIsNotNone(citation)
+                self.assertEqual(citation.attrib["rid"], "ref-gries")
+                self.assertEqual(citation.attrib["ref-type"], "bibr")
+                self.assertEqual("".join(citation.itertext()), "Gries et al. (2026)")
+                self.assertEqual(citation.find("italic").text, italics)
+                self.assertEqual(run_postprocessor(output), output)
+
+    def test_year_only_citation_without_etal_is_preserved(self) -> None:
+        source = (
+            "<article><body><p>Smith "
+            '(<xref ref-type="bibr" rid="ref-smith">2026</xref>).'
+            "</p></body></article>"
+        )
+        self.assertEqual(run_postprocessor(source), source)
+
+
 class ReferenceAuthorTests(unittest.TestCase):
     def test_four_authors_become_first_three_plus_etal(self) -> None:
         source = author_group(

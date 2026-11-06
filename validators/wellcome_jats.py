@@ -17,12 +17,18 @@ from typing import Callable, Iterable
 from xml.etree import ElementTree as ET
 
 
-VALIDATOR_VERSION = "1.4.3"
+VALIDATOR_VERSION = "1.4.5"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PROFILE = (
-    REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.4.3.json"
+    REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.4.5.json"
 )
 XLINK_HREF = "{http://www.w3.org/1999/xlink}href"
+EMAIL_PATTERN = re.compile(
+    r"^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+"
+    r"(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@"
+    r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+"
+    r"[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$"
+)
 STANDARD_FUNDER_ROLE_STATEMENT = (
     "The funders had no role in study design, data collection and analysis, "
     "decision to publish, or preparation of the manuscript."
@@ -304,6 +310,103 @@ def check_author_contributors(findings: list[Finding], article_meta: ET.Element)
                         "<collab>, but not both",
                     )
                 )
+
+
+def check_corresponding_authors(
+    findings: list[Finding], article_meta: ET.Element, profile: dict[str, object]
+) -> None:
+    requirement = profile["author"].get("corresponding")
+    if not requirement:
+        return
+
+    authors = [
+        contrib
+        for group in direct_children(article_meta, "contrib-group")
+        for contrib in direct_children(group, "contrib")
+        if contrib.attrib.get("contrib-type") == "author"
+    ]
+    allow_collective = requirement.get("allow_collective", False)
+    name_requirement = (
+        "a non-empty personal <name> or collective <collab>"
+        if allow_collective
+        else "a non-empty personal <name>, not a collective author"
+    )
+    author_kind = "personal or collective" if allow_collective else "personal"
+    excluded = "Submitters and reviewer contributors" if allow_collective else (
+        "Submitters, collective authors and reviewer contributors"
+    )
+    valid_corresponding_count = 0
+    for index, author in enumerate(authors, 1):
+        marker = author.attrib.get("corresp")
+        if marker is not None and marker not in requirement["allowed_corresp_values"]:
+            findings.append(
+                Finding(
+                    "ERROR",
+                    "profile-corresponding-author-marker",
+                    f"Main article author #{index} has corresp={marker!r}; "
+                    'use corresp="yes" for a corresponding author or "no" otherwise',
+                )
+            )
+        if marker != "yes":
+            continue
+
+        names = direct_children(author, "name")
+        personal_name = (
+            len(names) == 1
+            and not direct_children(author, "collab")
+            and any(
+                element_text(first_child(names[0], field))
+                for field in ("surname", "given-names")
+            )
+        )
+        collabs = direct_children(author, "collab")
+        collective_name = (
+            allow_collective
+            and len(collabs) == 1
+            and not names
+            and bool(element_text(collabs[0]))
+        )
+        valid_name = personal_name or collective_name
+        if not valid_name:
+            findings.append(
+                Finding(
+                    "ERROR",
+                    "profile-corresponding-author-name",
+                    f"Main article author #{index} marked corresp=\"yes\" must "
+                    f"contain {name_requirement}",
+                )
+            )
+
+        emails = direct_children(author, "email")
+        valid_email = bool(emails) and all(
+            not list(email) and EMAIL_PATTERN.fullmatch("".join(email.itertext()))
+            for email in emails
+        )
+        if not valid_email:
+            findings.append(
+                Finding(
+                    "ERROR",
+                    "profile-corresponding-author-email",
+                    f"Main article author #{index} marked corresp=\"yes\" must "
+                    "contain a direct, non-empty <email> with a plausible "
+                    "local@domain address and no whitespace",
+                )
+            )
+        if valid_name and valid_email:
+            valid_corresponding_count += 1
+
+    minimum = requirement["minimum_count"]
+    if valid_corresponding_count < minimum:
+        findings.append(
+            Finding(
+                "ERROR",
+                "profile-corresponding-author-missing",
+                f"Expected at least {minimum} main article {author_kind} author with "
+                'corresp="yes" and a direct plausible email; found '
+                f"{valid_corresponding_count}. {excluded} "
+                "do not satisfy this requirement",
+            )
+        )
 
 
 def check_funding_statement_plain_text(
@@ -1103,6 +1206,7 @@ def check_xml_rules(
         check_gateway_area_comment(findings, xml_text, profile)
         check_submitter(findings, article_meta, profile)
         check_author_contributors(findings, article_meta)
+        check_corresponding_authors(findings, article_meta, profile)
         check_funding_statement_plain_text(findings, article_meta)
         check_credit_roles(findings, article_meta, profile)
 
