@@ -26,6 +26,7 @@ esac
 (
   cd "$input_dir"
   pandoc "$input_file" \
+    --lua-filter "$FILTERS/strip_sample_editorial_comments.lua" \
     --lua-filter "$FILTERS/inject_frontmatter.lua" \
     --filter pandoc-crossref \
     --citeproc \

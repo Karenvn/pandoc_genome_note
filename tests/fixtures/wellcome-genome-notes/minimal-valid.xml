@@ -32,8 +32,13 @@
           <role content-type="http://credit.niso.org/">Investigation</role>
         </contrib>
         <contrib contrib-type="author"><collab>Example Collective Author</collab></contrib>
-        <aff id="a1"><institution>Example Institute</institution><country country="GB"/></aff>
+        <aff id="a1"><institution>Example Institute</institution><city>Hinxton</city><country country="GB"/></aff>
       </contrib-group>
+      <funding-group>
+        <award-group id="fund-1"><funding-source>Example Funder</funding-source><award-id>ABC-123</award-id></award-group>
+        <funding-statement>Supported by Example Funder through grant ABC-123.</funding-statement>
+        <funding-statement><italic>The funders had no role in study design, data collection and analysis, decision to publish, or preparation of the manuscript.</italic></funding-statement>
+      </funding-group>
       <custom-meta-group>
         <custom-meta><meta-name>gateway</meta-name><meta-value>treeoflife</meta-value><!-- Gateway area: Example Project --></custom-meta>
         <custom-meta><meta-name>articletype</meta-name><meta-value>genome-notes</meta-value></custom-meta>

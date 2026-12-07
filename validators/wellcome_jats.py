@@ -17,10 +17,10 @@ from typing import Callable, Iterable
 from xml.etree import ElementTree as ET
 
 
-VALIDATOR_VERSION = "1.4.5"
+VALIDATOR_VERSION = "1.4.8"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PROFILE = (
-    REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.4.5.json"
+    REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.4.8.json"
 )
 XLINK_HREF = "{http://www.w3.org/1999/xlink}href"
 EMAIL_PATTERN = re.compile(
@@ -294,22 +294,28 @@ def check_submitter(
         )
 
 
+def main_article_authors(article_meta: ET.Element) -> list[ET.Element]:
+    return [
+        contrib
+        for group in direct_children(article_meta, "contrib-group")
+        for contrib in direct_children(group, "contrib")
+        if contrib.attrib.get("contrib-type") == "author"
+    ]
+
+
 def check_author_contributors(findings: list[Finding], article_meta: ET.Element) -> None:
-    for group in direct_children(article_meta, "contrib-group"):
-        for contrib in direct_children(group, "contrib"):
-            if contrib.attrib.get("contrib-type") != "author":
-                continue
-            names = direct_children(contrib, "name")
-            collabs = direct_children(contrib, "collab")
-            if (len(names), len(collabs)) not in ((1, 0), (0, 1)):
-                findings.append(
-                    Finding(
-                        "ERROR",
-                        "profile-author-name",
-                        "Each author contributor must contain exactly one <name> or one "
-                        "<collab>, but not both",
-                    )
+    for contrib in main_article_authors(article_meta):
+        names = direct_children(contrib, "name")
+        collabs = direct_children(contrib, "collab")
+        if (len(names), len(collabs)) not in ((1, 0), (0, 1)):
+            findings.append(
+                Finding(
+                    "ERROR",
+                    "profile-author-name",
+                    "Each author contributor must contain exactly one <name> or one "
+                    "<collab>, but not both",
                 )
+            )
 
 
 def check_corresponding_authors(
@@ -319,12 +325,7 @@ def check_corresponding_authors(
     if not requirement:
         return
 
-    authors = [
-        contrib
-        for group in direct_children(article_meta, "contrib-group")
-        for contrib in direct_children(group, "contrib")
-        if contrib.attrib.get("contrib-type") == "author"
-    ]
+    authors = main_article_authors(article_meta)
     allow_collective = requirement.get("allow_collective", False)
     name_requirement = (
         "a non-empty personal <name> or collective <collab>"
@@ -409,6 +410,107 @@ def check_corresponding_authors(
         )
 
 
+def check_funding_statement(
+    findings: list[Finding], article_meta: ET.Element, profile: dict[str, object]
+) -> None:
+    """Preserve the publisher's plain grant text and separate italic disclaimer."""
+    requirement = profile.get("funding")
+    if not requirement:
+        return
+
+    groups = direct_children(article_meta, "funding-group")
+    statements = direct_children(groups[0], "funding-statement") if len(groups) == 1 else []
+    if (
+        len(groups) != 1
+        or len(statements) not in (1, 2)
+        or len(descendants(article_meta, "funding-statement")) != len(statements)
+    ):
+        findings.append(
+            Finding(
+                "ERROR",
+                "profile-funding-statement-count",
+                "Expected one <funding-group> with one grant statement and, when "
+                "applicable, a separate italic funder-role statement, as required "
+                "by the publisher's NewTemplate.xml",
+            )
+        )
+        return
+
+    def normalise(statement: ET.Element) -> str:
+        return " ".join(element_text(statement).split())
+
+    role_text = STANDARD_FUNDER_ROLE_STATEMENT.rstrip(".").casefold()
+    roles = [s for s in statements if normalise(s).rstrip(".").casefold() == role_text]
+    grants = [s for s in statements if s not in roles]
+    if len(grants) != 1 or not normalise(grants[0]):
+        findings.append(
+            Finding(
+                "ERROR",
+                "profile-funding-statement-missing-grants",
+                "The funding statement must contain the grant narrative; "
+                "the funder-role sentence alone is not a grant statement",
+            )
+        )
+        return
+
+    text = normalise(grants[0])
+    if role_text in text.casefold():
+        findings.append(
+            Finding(
+                "ERROR",
+                "profile-funding-role-separate",
+                "The publisher requires the funder-role sentence in its own "
+                "<funding-statement>, not appended to the grant narrative",
+            )
+        )
+
+    if roles:
+        role = roles[0]
+        children = list(role)
+        if statements[0] is not grants[0] or statements[-1] is not role:
+            findings.append(
+                Finding(
+                    "ERROR",
+                    "profile-funding-statement-order",
+                    "The grant narrative must precede the separate funder-role statement",
+                )
+            )
+        if not (
+            len(roles) == 1
+            and len(children) == 1
+            and local_name(children[0].tag) == "italic"
+            and not list(children[0])
+            and not (role.text or "").strip()
+            and not (children[0].tail or "").strip()
+            and normalise(children[0]) == STANDARD_FUNDER_ROLE_STATEMENT
+        ):
+            findings.append(
+                Finding(
+                    "ERROR",
+                    "profile-funding-role-formatting",
+                    "The separate funder-role sentence must be wrapped in one "
+                    "<italic> element, matching the publisher's NewTemplate.xml",
+                )
+            )
+
+    if requirement.get("require_award_ids_in_statement"):
+        for award_id in sorted(
+            {element_text(award) for award in descendants(groups[0], "award-id")}
+            - {""}
+        ):
+            if not re.search(
+                rf"(?<![A-Za-z0-9]){re.escape(award_id)}(?![A-Za-z0-9])", text
+            ):
+                findings.append(
+                    Finding(
+                        "ERROR",
+                        "profile-funding-award-missing",
+                        f"Award {award_id!r} is present in the structured funding "
+                        "metadata but absent from the grant statement",
+                    )
+                )
+
+
 def check_funding_statement_plain_text(
     findings: list[Finding], article_meta: ET.Element
 ) -> None:
@@ -418,9 +520,9 @@ def check_funding_statement_plain_text(
         if not nested:
             continue
 
-        # The journal's standard disclaimer is deliberately italicised by the
-        # template and is known to import correctly. Author-supplied grant text
-        # must otherwise be plain text: the importer truncates at inline tags.
+        # The publisher explicitly requires an italic, separate disclaimer.
+        # Preserve that exception while keeping the separate author-supplied
+        # grant narrative free of inline tags.
         if (
             element_text(statement) == STANDARD_FUNDER_ROLE_STATEMENT
             and len(nested) == 1
@@ -468,9 +570,11 @@ def check_credit_roles(
                 )
 
 
-def check_countries(
+def check_affiliations(
     findings: list[Finding], root: ET.Element, profile: dict[str, object]
 ) -> None:
+    affiliation_policy = profile.get("affiliation", {})
+    require_city = affiliation_policy.get("require_city", False)
     country_profile = profile["country"]
     pattern = re.compile(country_profile["format"])
     forbidden = set(country_profile["forbidden_codes"])
@@ -478,10 +582,36 @@ def check_countries(
 
     front = first_child(root, "front")
     article_meta = first_child(front, "article-meta")
-    for affiliation in descendants(article_meta, "aff"):
+    affiliations = descendants(article_meta, "aff")
+    if require_city and article_meta is not None and not affiliations:
+        authors = main_article_authors(article_meta)
+        if not (
+            affiliation_policy.get("allow_collective_only_without_affiliation")
+            and authors
+            and all(first_child(author, "collab") is not None for author in authors)
+        ):
+            findings.append(
+                Finding(
+                    "ERROR",
+                    "profile-affiliation-missing",
+                    "The main article must contain an affiliation with a non-empty city.",
+                )
+            )
+    for affiliation in affiliations:
+        affiliation_id = affiliation.attrib.get("id", "(no id)")
+        if require_city and not any(
+            element_text(city) for city in direct_children(affiliation, "city")
+        ):
+            findings.append(
+                Finding(
+                    "ERROR",
+                    "profile-affiliation-city-missing",
+                    f"Affiliation {affiliation_id!r} must contain a non-empty "
+                    "<city>. Set city: in the manuscript affiliation metadata.",
+                )
+            )
         countries = direct_children(affiliation, "country")
         if len(countries) != 1:
-            affiliation_id = affiliation.attrib.get("id", "(no id)")
             findings.append(
                 Finding(
                     "ERROR",
@@ -1207,6 +1337,7 @@ def check_xml_rules(
         check_submitter(findings, article_meta, profile)
         check_author_contributors(findings, article_meta)
         check_corresponding_authors(findings, article_meta, profile)
+        check_funding_statement(findings, article_meta, profile)
         check_funding_statement_plain_text(findings, article_meta)
         check_credit_roles(findings, article_meta, profile)
 
@@ -1214,7 +1345,7 @@ def check_xml_rules(
         findings, xml_text, profile["author"]["single_line_elements"]
     )
 
-    check_countries(findings, root, profile)
+    check_affiliations(findings, root, profile)
     check_body(findings, root, profile)
     check_figure_captions(findings, root, profile)
     check_references(findings, root, profile)

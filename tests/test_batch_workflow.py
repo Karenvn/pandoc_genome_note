@@ -73,7 +73,7 @@ ROSA_AGRESTIS_CONTEXT = {
     "hap1_accession": "GCA_964662855.1",
     "hap2_accession": "GCA_964662835.1",
     "kingdom_taxid": 33090,
-    "lineage": "Eukaryota; Viridiplantae; Streptophyta; Rosa; Rosa agrestis",
+    "lineage": "Eukaryota; Viridiplantae; Streptophyta; Tracheophyta; Rosa; Rosa agrestis",
     "ebp_metric": "6.C.Q67",
     "ebp_reference_standard": "6.C.Q40",
     "combined_kmer_completeness": "98.8",
@@ -510,6 +510,95 @@ author:
         record = batch.build_record(context, {})
         with self.assertRaisesRegex(batch.WorkflowError, "passing Genome Notes only"):
             batch.evaluate_reported_metrics(record)
+
+    def test_bryophytes_use_complete_busco_for_benchmarking(self) -> None:
+        cases = (
+            ("Bryophyta", "Thuidium delicatulum", "viridiplantae_odb12"),
+            ("Marchantiophyta", "Riccia beyrichiana", "viridiplantae_odb12"),
+            ("Anthocerotophyta", "Anthoceros agrestis", "embryophyta_odb12"),
+        )
+        for phylum, species, dataset in cases:
+            with self.subTest(phylum=phylum):
+                context = dict(
+                    ROSA_AGRESTIS_CONTEXT,
+                    species=species,
+                    phylum="Streptophyta",
+                    lineage=f"Eukaryota; Viridiplantae; Embryophyta; {phylum}; {species}",
+                    hap1_BUSCO_c=97.2,
+                    hap1_BUSCO_s=87.8,
+                    hap1_BUSCO_d=9.4,
+                    hap1_BUSCO_lineage=dataset,
+                    hap1_busco_version="6.1.0",
+                )
+                record = batch.build_record(context, {})
+                result = batch.evaluate_reported_metrics(record)
+                self.assertEqual(record.busco_basis, "complete")
+                self.assertTrue(result["busco_passed"])
+                self.assertEqual(result["busco"][0]["lineage"], dataset)
+                rendered = batch.render_benchmarking(record)
+                self.assertIn(
+                    f"BUSCO software version: 6.1.0; lineage dataset: {dataset}.", rendered
+                )
+                self.assertIn(
+                    "It meets the plant-specific target of greater than 90% complete BUSCOs.",
+                    rendered,
+                )
+
+                context.update(hap1_BUSCO_c=90.0, hap1_BUSCO_s=80.0, hap1_BUSCO_d=10.0)
+                record = batch.build_record(context, {})
+                result = batch.evaluate_reported_metrics(record, raise_on_failure=False)
+                self.assertFalse(result["busco_passed"])
+
+    def test_mosses_and_liverworts_require_viridiplantae_for_reference(self) -> None:
+        for phylum in ("Bryophyta", "Marchantiophyta"):
+            for lineage in (None, "embryophyta_odb12"):
+                with self.subTest(phylum=phylum, lineage=lineage):
+                    context = dict(
+                        ROSA_AGRESTIS_CONTEXT,
+                        lineage=f"Eukaryota; Viridiplantae; Streptophyta; Embryophyta; {phylum}",
+                        hap1_BUSCO_lineage=lineage,
+                        hap2_BUSCO_lineage="viridiplantae_odb12",
+                    )
+                    with self.assertRaisesRegex(
+                        batch.WorkflowError, "requires viridiplantae_odb12"
+                    ):
+                        batch.build_record(context, {})
+
+    def test_bryophyte_division_field_resolves_incomplete_lineage(self) -> None:
+        context = dict(
+            ROSA_AGRESTIS_CONTEXT,
+            lineage="Eukaryota; Viridiplantae; Embryophyta",
+            bryophyte_division="Bryophyta",
+            hap1_BUSCO_lineage="viridiplantae_odb12",
+        )
+        self.assertEqual(batch.build_record(context, {}).busco_basis, "complete")
+
+        context["hap1_BUSCO_lineage"] = "embryophyta_odb12"
+        with self.assertRaisesRegex(batch.WorkflowError, "requires viridiplantae_odb12"):
+            batch.build_record(context, {})
+
+        override = {
+            "busco": [{
+                "label": "Haplotype 1",
+                "single_copy": 91.6,
+                "duplicated": 5.6,
+                "lineage": "viridiplantae_odb12",
+                "version": "6.1.0",
+            }],
+        }
+        record = batch.build_record(context, override)
+        self.assertTrue(batch.evaluate_reported_metrics(record)["busco_passed"])
+
+    def test_legacy_plantae_context_retains_complete_busco_basis(self) -> None:
+        context = dict(
+            ROSA_AGRESTIS_CONTEXT,
+            lineage="Eukaryota; Viridiplantae; Streptophyta; Rosa; Rosa agrestis",
+        )
+        self.assertEqual(batch.build_record(context, {}).busco_basis, "complete")
+        self.assertEqual(
+            batch.build_record(context, {"busco_basis": "single_copy"}).busco_basis,
+            "single_copy",
+        )
 
     def test_plantae_detection_uses_required_kingdom_taxid(self) -> None:
         self.assertTrue(batch.context_is_plantae({"kingdom_taxid": 33090}))

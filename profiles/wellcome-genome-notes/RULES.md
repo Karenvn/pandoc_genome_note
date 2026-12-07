@@ -1,10 +1,10 @@
 # Wellcome Open Research Genome Notes importer profile
 
-Current machine profile: `1.4.5.json`
+Current machine profile: `1.4.8.json`
 
 Profile ID: `wellcome-open-research.genome-notes`
 
-Effective date: 2026-11-03
+Effective date: 2026-11-20
 
 This is the publisher/importer contract used in addition to ordinary JATS
 Publishing 1.2 validation. A document can be valid JATS and still fail this
@@ -34,6 +34,11 @@ profile.
 | `ebp-kmer-completeness-gate-2026-09-16` | User instruction that Automated Benchmarking must require *k*-mer completeness greater than 90% for plants and other taxa, using the combined-assembly value whenever two or more haplotypes are reported. | conversation; EBP Assembly Standards |
 | `production-corresponding-author-gate-2026-11-03` | User instruction that the automated submission route must reject a Genome Note without a corresponding author, following the omitted Mark L. Blaxter tag in the Pamponerus germanicus submission and WOR's request to resubmit. | conversation |
 | `production-collective-correspondence-2026-11-06` | User correction that a collective corresponding author is normal for these Genome Notes and must satisfy the correspondence requirement. | conversation |
+| `production-grant-statements-2026-11-16` | WOR reported that articles 28386–28395 showed only the funder-role sentence. In the 2026-11-12 chat “Sync review DOCX to Markdown”, Codex removed the italic wrapper around the separate role sentence; all ten accepted Psyche packages contain that changed format. Direct verification of `NewTemplate.xml` lines 181–183 confirms one plain grant narrative and a separate italic role statement when applicable, with an explicit instruction not to append it to the first statement. Restore that publisher structure and require every structured award ID in the grant narrative. The initial single-statement proposal was withdrawn before any submission. The exact importer mechanism remains inferred. | `publisher-template`; recorded file-change item `exec-3309e8bd-6432-43d3-869f-9804c77a9db3` in chat `01a1cf18-da91-7c12-879b-3a9e8804b6ed`; user-supplied publisher email; receipt-matched XML and ZIPs in `/Users/kh18/Documents/GN_submitted_November/12Nov_Psyche_sub/_wor_output/` |
+| `production-api-affiliation-city-2026-11-19` | WOR rejected the *Tarachidia candefacta* submission with HTTP 400 and `Field place is required`. The submitted XML had one author affiliation without a city. The user confirmed every affiliation must have a city before submission. | receipt for `ilTarCand1` dated 2026-11-19, submitted XML, user instruction dated 2026-11-20 |
+| `bryophyte-busco-gate-2026-12-01` | User instruction to use single-copy BUSCO completeness for the three bryophyte divisions and use `viridiplantae_odb12` for moss and liverwort benchmarking. | conversation and [Zhou et al.](https://doi.org/10.1016/j.jgg.2025.07.009) |
+| `plantae-complete-busco-restored-2026-12-03` | User instruction to restore total BUSCO completeness (`C > 90%`) for all Plantae after reviewing duplication in moss Viridiplantae assessments. Mosses and liverworts continue to use `viridiplantae_odb12`. | conversation |
+| `bryophyte-uli-reference-2026-12-03` | User instruction to use `5.C.Q40` for documented PacBio ULI sequencing in mosses, liverworts and hornworts, and identify that standard in the automated report. | conversation |
 | `uat-rendered-pdf` | `/Users/kh18/2026_Testing_the_API/Jul26PDF.pdf` | `7ed498b3bb73981a3fbcfa9ed0e3d1f05ff61c1b3ec7b10dac85fe52e7ae2d26` |
 | `uat-source-xml` | `/Users/kh18/Documents/Psyche_2026/Dysauxes_ancilla_drafted/Dysauxes_ancilla/ilDysAnci1.xml` | `8bef4a91e2ed96749556516949fc691074eac965b88b9591414cb6898ec291e4` |
 | `published-example-11-481-v1` | Wellcome Open Research article 11-481/v1 (`wellcomeopenresearch_11-481_v1.xml` and `.pdf` under `/Users/kh18/2026_Testing_the_API/`), retrieved 2026-07-29 | XML: `cdf23e458cba6afc2742a8227fd26157ab29bc5c42312f49972b2fce43e98b7e`; PDF: `d4ad441c7f14b6642e9301c85f7c4e7f2ba7e39b69f1f4ba55ee88d9af4b88e2` |
@@ -73,6 +78,8 @@ new version rather than editing a profile already used for submissions.
 | `WGN-025` | The `gateway=treeoflife` custom metadata contains exactly one non-empty `Gateway area` XML comment; batch generation requires an explicit area and records it in the batch results, receipt and tracker. | `production-gateway-area-2026-09-01` |
 | `WGN-026` | Automated Benchmarking requires reported *k*-mer completeness greater than 90% for all taxa. Where two or more haplotype assemblies are reported, the combined-assembly value is mandatory. The report and JSON evidence record the value used. | `ebp-kmer-completeness-gate-2026-09-16` |
 | `WGN-027` | The main article has at least one `contrib` with `contrib-type="author"`, exactly `corresp="yes"`, a non-empty personal `name` or collective `collab`, and a direct plausible `email` without whitespace. Main-author `corresp` values, when present, are exactly `yes` or `no`; only `yes` counts. Submitters and reviewer contributors cannot satisfy this rule. Multiple corresponding authors are allowed. | `production-corresponding-author-gate-2026-11-03`, `production-collective-correspondence-2026-11-06` |
+| `WGN-028` | The main article contains one funding group with one direct plain-text grant statement. When applicable, the standard funder-role sentence follows in its own funding statement, wholly wrapped in one italic element, as required by the publisher. Reject missing or empty grant narratives, combined grant and role text, duplicate narratives, and a plain or misplaced separate role statement. Every non-empty structured award ID must appear as a complete identifier in the grant narrative. | `publisher-template`, `production-grant-statements-2026-11-16` |
+| `WGN-029` | Every supplied main-article affiliation contains a direct `<city>` element with non-whitespace text. A collective-only byline may omit affiliations. An article with a named author requires at least one affiliation. | `production-api-affiliation-city-2026-11-19`, [published collective-only example](https://wellcomeopenresearch.org/articles/11-383/v1/xml) |
 
 The validator also retains bibliography hygiene checks that prevent known
 reference-conversion problems before JATS generation.
@@ -89,33 +96,37 @@ value so the intended marker is explicit. Collective authors also accept YAML
 boolean markers (unquoted `yes` / `no`), normalized to JATS `yes` / `no`.
 This is checked before conversion or
 packaging. The generated main-article XML must independently pass `WGN-027` in
-profile 1.4.5, including when an existing package is checked again before
+the current profile, including when an existing package is checked again before
 submission. Submitter and reviewer flags cannot replace a main-article
 corresponding author.
 
 ## Automated benchmarking workflow policy
 
-Effective 2026-10-10, the workflow uses a built-in `6.C.Q40` default. Saved
-context standards and per-note standard overrides are recorded but cannot
-select or authorise a lower benchmark. When contig continuity is the failing
-EBP component, `5.C.Q40` may be used only with explicit PacBio ULI metadata and
-a linked, valid DNA extraction yield satisfying `0 < yield < 100 ng`. All
-other existing gates remain in force. Passing the default benchmark does not
-require DNA-yield metadata.
+The built-in default has been `6.C.Q40` since 2026-10-10. The workflow
+records saved context standards and per-note overrides as ignored inputs.
+From 2026-12-03, Bryophyta, Marchantiophyta and Anthocerotophyta with
+documented PacBio ULI sequencing use `5.C.Q40`, independent of extraction
+yield and the observed EBP metric. For other taxa, the workflow applies
+`5.C.Q40` only when contig continuity is the failing EBP component and both
+PacBio ULI sequencing and a linked, valid DNA extraction yield satisfying
+`0 < yield < 100 ng` are documented. All four benchmarking checks apply under
+either standard.
 
-The accepted field is `extraction_container_yield_ng`, with extraction identity
+The accepted field for the yield-based exception is
+`extraction_container_yield_ng`, with extraction identity
 matching the available PacBio run and library links. Missing or ambiguous
 relationships, conflicting yields, multiple extractions/containers, unresolved
 per-library review warnings, or invalid values block the automatic exception.
 Generic `dna_yield_ng` has mixed extraction/post-shearing provenance and is not
 accepted as a substitute, nor are RNA yield, concentration or library input.
-Exactly 100 ng is excluded. ULI labels alone cannot establish eligibility.
+Exactly 100 ng is excluded from the yield-based exception.
 This implements the user's conservative local routing policy; extraction yield
 is evidence for limited material, not proof of a species-wide biological limit.
 
 Decision evidence records both benchmarks, the policy version, ULI metadata,
 yield source, extraction identity and reason, including failed metric checks.
-Passing reports explicitly explain an applied ULI exception. These changes
+Passing reports identify `5.C.Q40` as the reference standard for ultra-low
+input sequencing. These changes
 belong to workflow policy and report content; existing versioned importer
 profiles and historical submission records remain immutable.
 
@@ -126,24 +137,22 @@ name and stops rather than assuming haplotype 1 if the mapping is unclear. The
 other haplotype's BUSCO result is not used for the decision or repeated in the
 Automated Benchmarking report.
 
-For Plantae, the reference assembly passes when total complete BUSCOs are
-greater than 90% (`C > 90%`). Single-copy and duplicated components remain in
-the report but do not determine the plant decision. Other taxa retain the
-complete-and-single-copy gate (`S > 90%`). Neither path applies an independent
-pass/fail threshold to `D`. Plantae is recognised from NCBI kingdom taxid 33090
-or an exact `Plantae`/`Viridiplantae` kingdom or lineage token; contexts without
-plant evidence fall back to the non-plant rule. The EBP Q component continues
+All Plantae, including Bryophyta, Marchantiophyta and Anthocerotophyta, default
+to total BUSCO completeness (`C > 90%`). Plantae is recognised from NCBI
+kingdom taxid 33090. Other taxa use the complete single-copy threshold
+(`S > 90%`). Moss and liverwort reports require `viridiplantae_odb12` for the
+proposed reference assembly. The workflow identifies these divisions from exact
+NCBI lineage names or the context's `bryophyte_division` field. Hornworts use
+their selected lineage dataset. Both paths report `C`, `S` and `D`, with no independent
+threshold for `D`. The EBP Q component continues
 to use the reference assembly's QV. For all taxa, *k*-mer completeness must be
 greater than 90%; the combined Merqury value is mandatory when two or more
 haplotype assemblies are reported. These are algorithm and report-wording rules in
 `workflow/batch.py`, not additional JATS importer constraints in the versioned
-JSON profile. From 2026-10-05, manuscript EBP summary tables use `S > 90%`
-for non-plant profiles and `C > 90%` for the plant profile, matching the
-Automated Benchmarking criteria. Neither uses a separate duplicated-BUSCO
-threshold. The plant table note identifies total completeness as a plant-specific
-adaptation of the EBP single-copy benchmark. Non-plants have no biological
-exceptions: high total completeness or biological duplication does not relax
-the `S > 90%` gate. Manuscript table wording does not control that evaluation.
+JSON profile. Manuscript EBP summary tables show the applicable default
+threshold. The table note explains the total-completeness adaptation where
+that default applies. Automated Benchmarking evaluates the selected values
+from the context or an explicit `benchmarking.toml` override.
 
 Effective 2026-09-13, Automated Benchmarking reports the BUSCO software version
 and lineage dataset for the selected reference-assembly scores for all taxa.
@@ -151,9 +160,8 @@ These fields are also included in the JSON evidence. Use assembly-specific
 metadata; unprefixed fields may fill gaps for haplotype 1 or primary assemblies,
 but never for another haplotype. Do not substitute ALG datasets or the local
 software table's version list. Overrides carry their own `lineage` and `version`.
-Missing metadata is displayed as `not reported`; it does not create a new
-pass/fail condition. This metadata addition does not change any benchmark
-threshold: plants still use `C > 90%`, and other taxa still use `S > 90%`.
+Missing optional metadata is displayed as `not reported`. Moss and liverwort
+overrides must include the required lineage for their scores.
 
 ### Source authoring convention for WGN-016
 
@@ -204,6 +212,9 @@ four-or-more source authors are truncated correctly.
 | `1.4.3` | 2026-09-16 | Added *k*-mer completeness greater than 90% as a fourth Automated Benchmarking gate for all taxa, requiring the combined value for multiple haplotypes. |
 | `1.4.4` | 2026-11-03 | Requires a main-article personal corresponding author with exactly `corresp="yes"` and a direct plausible email; rejects malformed main-author markers. Historical profiles remain unchanged. |
 | `1.4.5` | 2026-11-06 | Accepts personal or collective main-article corresponding authors with a non-empty name and direct plausible email. Profile 1.4.4 retains its historical personal-only requirement. |
+| `1.4.6` | 2026-11-16 | Enforces the publisher's plain grant narrative and separate italic funder-role statement. Rejects combined statements, missing grant narratives, incorrect role formatting or order, duplicate grant text, and structured award IDs omitted from the narrative. The initial combined-statement draft was corrected before production use after checking the publisher's explicit instructions. Profile 1.4.6 was used for the 19 November submission. |
+| `1.4.7` | 2026-11-20 | Requires a nonblank city for every main-article affiliation, including when an existing package is revalidated before upload. |
+| `1.4.8` | 2026-11-23 | Accepts collective-only bylines with no affiliations and retains city validation for every affiliation supplied. |
 
 ## Versioning rule
 

@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
-from tests.test_batch_workflow import ACOMPSIA_CONTEXT, batch
+from tests.test_batch_workflow import ACOMPSIA_CONTEXT, ROSA_AGRESTIS_CONTEXT, batch
 
 
 def uli_context(**changes):
@@ -25,6 +25,20 @@ def uli_context(**changes):
         extraction_type="dna",
         pacbio_portal_extraction_uid="extraction-1",
         pacbio_portal_extraction_name="DNAExt_example",
+    )
+    context.update(changes)
+    return context
+
+
+def bryophyte_context(division="Bryophyta", **changes):
+    context = dict(
+        ROSA_AGRESTIS_CONTEXT,
+        lineage=f"Eukaryota; Viridiplantae; Streptophyta; Embryophyta; {division}",
+        ebp_metric="5.C.Q47",
+        pacbio_protocols=["PacBio - HiFi (ULI)"],
+        hap1_BUSCO_lineage=(
+            "embryophyta_odb12" if division == "Anthocerotophyta" else "viridiplantae_odb12"
+        ),
     )
     context.update(changes)
     return context
@@ -54,11 +68,81 @@ class UliBenchmarkPolicyTests(unittest.TestCase):
         self.assertEqual(record.ebp_standard, "5.C.Q40")
         policy = result["ebp_policy"]
         self.assertEqual(policy["default_standard"], "6.C.Q40")
+        self.assertEqual(policy["version"], "2026-12-03")
         self.assertEqual(policy["dna_yield_evidence"][0]["yield_ng"], 42.5)
         self.assertEqual(policy["dna_yield_evidence"][0]["extraction_uid"], "extraction-1")
         rendered = batch.render_benchmarking(record)
         ET.fromstring(rendered)
-        self.assertIn("linked DNA extraction yield is 42.5 ng, below 100 ng", rendered)
+        self.assertIn("meeting the 5.C.Q40 reference standard for ultra-low input sequencing.", rendered)
+        self.assertNotIn("42.5 ng", rendered)
+
+    def test_documented_uli_selects_bryophyte_standard_for_all_three_divisions(self):
+        for division in ("Bryophyta", "Marchantiophyta", "Anthocerotophyta"):
+            for yield_ng in (None, 42.5, 100, 150.47, "unknown"):
+                with self.subTest(division=division, yield_ng=yield_ng):
+                    context = bryophyte_context(division, extraction_container_yield_ng=yield_ng)
+                    record = batch.build_record(context, {})
+                    self.assertEqual(record.ebp_standard, "5.C.Q40")
+                    self.assertTrue(batch.evaluate_reported_metrics(record)["ebp_passed"])
+                    self.assertEqual(record.ebp_policy.uli_evidence[0]["source"], "pacbio_protocols")
+                    self.assertIn("Documented PacBio ULI sequencing", record.ebp_policy.reason)
+                    if yield_ng is not None:
+                        self.assertEqual(record.ebp_policy.dna_yield_evidence[0]["raw_value"], yield_ng)
+
+    def test_bryophyte_standard_and_public_wording_follow_the_documented_workflow(self):
+        context = bryophyte_context(
+            lineage="Eukaryota; Viridiplantae; Streptophyta; Embryophyta",
+            bryophyte_division="Bryophyta",
+            pacbio_protocols=[],
+            seq_data={"PacBio": [{"mlwh_pipeline_id_lims": "PacBio_Ultra_Low_Input"}]},
+            extraction_container_yield_ng=150.47,
+        )
+        record = batch.build_record(context, {})
+        self.assertEqual(record.ebp_subject, "Haplotype 1")
+        output = ET.fromstring(batch.render_benchmarking(record))
+        paragraphs = ["".join(p.itertext()) for p in output.findall("./body/p")]
+        self.assertIn(
+            "Earth BioGenome Project three-part metric: pass. The assembly is reported as "
+            "5.C.Q47, meeting the 5.C.Q40 reference standard for ultra-low input sequencing.",
+            paragraphs,
+        )
+        self.assertNotIn("150.47 ng", " ".join(paragraphs))
+        self.assertEqual(record.ebp_policy.uli_evidence[0]["source"], "seq_data.PacBio[0].mlwh_pipeline_id_lims")
+
+        record = batch.build_record(dict(context, ebp_metric="6.C.Q47"), {})
+        self.assertEqual(record.ebp_standard, "5.C.Q40")
+        self.assertTrue(batch.evaluate_reported_metrics(record)["ebp_passed"])
+
+    def test_bryophyte_uli_selection_preserves_the_benchmarking_checks(self):
+        for changes, message in (
+            ({"ebp_metric": "4.C.Q47"}, "does not meet 5.C.Q40"),
+            ({"ebp_metric": "5.5.Q47"}, "does not meet 5.C.Q40"),
+            ({"ebp_metric": "5.C.Q39"}, "does not meet 5.C.Q40"),
+            ({"combined_kmer_completeness": 90}, "k-mer completeness"),
+            ({"hap1_BUSCO_c": 90, "hap1_BUSCO_s": 85, "hap1_BUSCO_d": 5}, "BUSCO"),
+        ):
+            with self.subTest(changes=changes):
+                record = batch.build_record(bryophyte_context(**changes), {})
+                self.assertEqual(record.ebp_standard, "5.C.Q40")
+                with self.assertRaisesRegex(batch.WorkflowError, message):
+                    batch.evaluate_reported_metrics(record)
+
+    def test_bryophytes_still_require_exact_uli_metadata_for_the_lower_standard(self):
+        for protocols in (None, ["PacBio - HiFi"], ["not ULI"], ["ULI uncertain"]):
+            with self.subTest(protocols=protocols):
+                context = bryophyte_context(
+                    pacbio_protocols=protocols,
+                    ebp_reference_standard="5.C.Q40",
+                    ebp_reference_standard_reason="uli",
+                )
+                self.assert_blocked(context, "does not meet 6.C.Q40")
+
+    def test_vascular_uli_still_requires_a_linked_yield_strictly_below_100(self):
+        context = uli_context(**dict(ROSA_AGRESTIS_CONTEXT, ebp_metric="5.C.Q47"))
+        self.assertEqual(batch.build_record(context, {}).ebp_standard, "5.C.Q40")
+        for yield_ng in (None, 100, 150.47):
+            with self.subTest(yield_ng=yield_ng):
+                self.assert_blocked(dict(context, extraction_container_yield_ng=yield_ng), "yield")
 
     def test_only_positive_yields_strictly_below_100_qualify(self):
         for value in (0.1, "10", 99, "99.999"):

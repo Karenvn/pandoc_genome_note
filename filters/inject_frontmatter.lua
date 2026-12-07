@@ -285,6 +285,7 @@ local function make_frontmatter(meta)
   end
 
   for _, am in ipairs(authors) do
+    local collective = stringify(am.collab or "")
     local given  = stringify(am["given-names"] or "")
     local family = stringify(am.surname or "")
     local email  = stringify(am.email or "")
@@ -293,10 +294,14 @@ local function make_frontmatter(meta)
 
     dbg("[inject] author:", given .. " " .. family, "affids=", table.concat(afids, ","))
 
-    -- Name line: Given Family + optional superscripts + optional <mailto:>
+    -- Name line with optional superscripts and email
     local line = {}
-    if given ~= "" then table.insert(line, pandoc.Str(given .. " ")) end
-    if family ~= "" then table.insert(line, pandoc.Str(family)) end
+    if collective ~= "" then
+      table.insert(line, pandoc.Str(collective))
+    else
+      if given ~= "" then table.insert(line, pandoc.Str(given .. " ")) end
+      if family ~= "" then table.insert(line, pandoc.Str(family)) end
+    end
     if SHOW_SUPERSCRIPTS and #afids > 0 then
       -- Only superscript numeric IDs; ignore free text
       local numeric = {}

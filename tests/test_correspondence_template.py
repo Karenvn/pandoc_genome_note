@@ -23,6 +23,11 @@ class CorrespondenceTemplateTests(unittest.TestCase):
             f"---\ntitle: Example\n{field}:\n{entry}"
             "    email: example@example.org\n---\n\nExample body.\n"
         )
+        contributors = self.render_contributors(source)
+        self.assertEqual(len(contributors), 1)
+        return contributors[0]
+
+    def render_contributors(self, source: str) -> list[ET.Element]:
         completed = subprocess.run(
             [
                 "pandoc",
@@ -38,11 +43,53 @@ class CorrespondenceTemplateTests(unittest.TestCase):
             text=True,
         )
         root = ET.fromstring(completed.stdout)
-        contributors = root.findall(
+        return root.findall(
             './front/article-meta/contrib-group/contrib[@contrib-type="author"]'
         )
-        self.assertEqual(len(contributors), 1)
-        return contributors[0]
+
+    def test_collective_can_lead_the_ordered_author_list(self) -> None:
+        contributors = self.render_contributors("""---
+title: Example
+author:
+  - collab: 'Museum & Field Network'
+    roles:
+      - credit: Investigation
+    affiliation: '1'
+  - given-names: Example
+    surname: Author
+    email: example@example.org
+    corresp: 'yes'
+    affiliation: '1'
+collab:
+  - name: Legacy Collective
+last-author:
+  - given-names: Example
+    surname: Senior
+    email: senior@example.org
+affiliation:
+  - id: '1'
+    organization: Example Institute
+    city: London
+    state: England
+    country: GB
+---
+
+Example body.
+""")
+        self.assertEqual(
+            [
+                author.findtext("collab") or author.findtext("name/surname")
+                for author in contributors
+            ],
+            ["Museum & Field Network", "Author", "Legacy Collective", "Senior"],
+        )
+        collective, corresponding_author, *_ = contributors
+        self.assertIsNone(collective.find("name"))
+        self.assertIsNone(collective.find("email"))
+        self.assertIsNone(collective.get("corresp"))
+        self.assertEqual(collective.findtext("role"), "Investigation")
+        self.assertEqual(collective.findtext("xref[@ref-type='aff'][@rid='a1']"), "1")
+        self.assertEqual(corresponding_author.get("corresp"), "yes")
 
     def test_personal_author_yes_is_preserved(self) -> None:
         for field in ("author", "last-author"):

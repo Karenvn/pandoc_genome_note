@@ -25,8 +25,8 @@ from datetime import datetime, timezone
 from html import escape
 from pathlib import Path
 from typing import Any, Iterable
-from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlsplit
+from urllib.error import HTTPError
+from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree as ET
 from xml.parsers import expat
@@ -37,8 +37,13 @@ DEFAULT_CONFIG = REPO_ROOT / "config" / "batch.toml"
 BENCHMARK_TEMPLATE = REPO_ROOT / "templates" / "automated_benchmarking.xml"
 GN_JATS = REPO_ROOT / "bin" / "gn-jats"
 GN_JATS_VALIDATE = REPO_ROOT / "bin" / "gn-jats-validate"
-PROFILE_PATH = REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.4.5.json"
+PROFILE_PATH = REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.4.8.json"
 ENA_ACCESSION_URL = "https://www.ebi.ac.uk/ena/browser/api/xml/{accession}"
+ENA_PORTAL_REPORT_URL = "https://www.ebi.ac.uk/ena/portal/api/filereport"
+NCBI_ASSEMBLY_REPORT_URL = (
+    "https://api.ncbi.nlm.nih.gov/datasets/v2/genome/accession/{accession}"
+    "/dataset_report?filters.assembly_version=all_assemblies"
+)
 EXPECTED_API_USERNAME = "tol-genome-note@sanger.ac.uk"
 JATS_DTD_PUBLIC_ID = (
     "-//NLM//DTD JATS (Z39.96) Journal Publishing DTD v1.2 20190208//EN"
@@ -49,7 +54,10 @@ JATS_DTD_SYSTEM_IDS = {
 }
 DEFAULT_EBP_STANDARD = "6.C.Q40"
 ULI_EBP_STANDARD = "5.C.Q40"
-EBP_POLICY_VERSION = "2026-10-10"
+EBP_POLICY_VERSION = "2026-12-03"
+VIRIDIPLANTAE_EBP_PHYLA = frozenset({"bryophyta", "marchantiophyta"})
+BRYOPHYTE_PHYLA = VIRIDIPLANTAE_EBP_PHYLA | {"anthocerotophyta"}
+VIRIDIPLANTAE_EBP_LINEAGE = "viridiplantae_odb12"
 XLINK_HREF = "{http://www.w3.org/1999/xlink}href"
 EMAIL_PATTERN = re.compile(
     r"^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+"
@@ -374,6 +382,8 @@ def validate_personal_author_emails(
                 if isinstance(entry, dict) and entry.get("t") == "MetaMap"
                 else {}
             )
+            if field == "author" and "collab" in author_data:
+                continue
             author_name = " ".join(
                 part
                 for part in (
@@ -417,6 +427,10 @@ def validate_corresponding_author(
             if not isinstance(entry, dict) or entry.get("t") != "MetaMap":
                 continue
             author = entry.get("c", {})
+            ordered_collective = field == "author" and "collab" in author
+            if ordered_collective and not pandoc_meta_text(author.get("collab")).strip():
+                errors.append(f"{field} #{index} has no collective name")
+                continue
             marker = author.get("corresp")
             if marker is None:
                 continue
@@ -430,8 +444,9 @@ def validate_corresponding_author(
                     "use the quoted string 'yes' or 'no'"
                 )
             elif value == "yes":
-                if field == "collab":
-                    name = pandoc_meta_text(author.get("name")).strip()
+                if field == "collab" or ordered_collective:
+                    name_field = "collab" if ordered_collective else "name"
+                    name = pandoc_meta_text(author.get(name_field)).strip()
                     name_kind = "collective"
                 else:
                     name = " ".join(
@@ -643,6 +658,18 @@ def context_is_plantae(context: dict[str, Any]) -> bool:
     return kingdom_taxid == "33090"
 
 
+def context_bryophyte_division(context: dict[str, Any]) -> str:
+    """Read the bryophyte division from NCBI ancestry or GNB's resolved field."""
+    for name in str(context.get("lineage") or "").split(";"):
+        taxon = name.strip().casefold()
+        if taxon in BRYOPHYTE_PHYLA:
+            return taxon
+        if taxon == "tracheophyta":
+            return ""
+    division = str(context.get("bryophyte_division") or "").strip().casefold()
+    return division if division in BRYOPHYTE_PHYLA else ""
+
+
 def context_busco_basis(context: dict[str, Any]) -> str:
     """Select the BUSCO component used for Automated Benchmarking."""
     return "complete" if context_is_plantae(context) else "single_copy"
@@ -768,13 +795,7 @@ def load_overrides(note_dir: Path) -> dict[str, Any]:
 def select_ebp_policy(
     context: dict[str, Any], overrides: dict[str, Any], metric: str
 ) -> EbpPolicy:
-    """Select the fixed default or a supported, traceable ULI exception.
-
-    Only extraction-container yields have an unambiguous extraction-stage
-    meaning in current contexts. Generic dna_yield_ng can be post-shearing QC
-    and is deliberately not a fallback. Multiple extraction identities need
-    review; never qualify an assembly by selecting the smallest yield.
-    """
+    """Choose the EBP reference standard using documented PacBio evidence."""
     ignored = {
         f"context.{key}": context[key]
         for key in ("ebp_reference_standard", "ebp_reference_standard_override")
@@ -791,11 +812,12 @@ def select_ebp_policy(
             failure="Automated submission blocked: " + message,
         )
 
-    # Only contig continuity may be relaxed, and never below the 5.C.Q40
-    # target. Invalid metrics are rejected by the ordinary metric evaluator.
-    match = re.fullmatch(r"(\d+)\.C\.Q(\d+)", metric, flags=re.I)
-    if match is None or int(match[1]) != 5 or int(match[2]) < 40:
-        return EbpPolicy(**evidence)
+    is_bryophyte = bool(context_bryophyte_division(context)) and context_is_plantae(context)
+    if not is_bryophyte:
+        # Other taxa must show that contig continuity alone needs relaxation.
+        match = re.fullmatch(r"(\d+)\.C\.Q(\d+)", metric, flags=re.I)
+        if match is None or int(match[1]) != 5 or int(match[2]) < 40:
+            return EbpPolicy(**evidence)
 
     def text(value: Any) -> str:
         return "" if value is None else str(value).strip()
@@ -851,6 +873,15 @@ def select_ebp_policy(
             "container_uid": text(row.get("extraction_container_uid")),
         })
     evidence["dna_yield_evidence"] = yields
+    if is_bryophyte:
+        if not uli:
+            return EbpPolicy(**evidence)
+        return EbpPolicy(
+            **evidence,
+            selected_standard=ULI_EBP_STANDARD,
+            reason="Documented PacBio ULI sequencing selects the 5.C.Q40 standard for bryophytes.",
+        )
+
     if not yields:
         return blocked(
             "DNA yield is required for the ULI exception. Supply a documented "
@@ -963,6 +994,16 @@ def build_record(context: dict[str, Any], overrides: dict[str, Any]) -> Benchmar
         ]
     else:
         busco = context_busco(context)
+
+    if (
+        context_bryophyte_division(context) in VIRIDIPLANTAE_EBP_PHYLA
+        and busco[0].lineage != VIRIDIPLANTAE_EBP_LINEAGE
+    ):
+        raise WorkflowError(
+            f"Moss and liverwort benchmarking requires {VIRIDIPLANTAE_EBP_LINEAGE} "
+            f"for the proposed reference assembly (found {busco[0].lineage or 'no lineage'}). "
+            "Refresh the Genome Note context and check any BUSCO override."
+        )
 
     if "kmer_completeness" in overrides:
         default_kmer_subject = context_kmer_subject(context)
@@ -1116,34 +1157,139 @@ def evaluate_reported_metrics(
     }
 
 
-def check_public_accession(accession: str, timeout: int = 45) -> dict[str, Any]:
-    url = ENA_ACCESSION_URL.format(accession=quote(accession, safe="._"))
+def check_ncbi_assembly(accession: str, timeout: int) -> dict[str, Any]:
+    expected = accession.upper()
+    url = NCBI_ASSEMBLY_REPORT_URL.format(accession=expected)
+    pattern = re.escape(expected) + (r"\.\d+" if "." not in expected else "")
     request = Request(url, headers={"User-Agent": "tol-genome-note-batch/1.0"})
+    report = {
+        "accession": accession,
+        "url": url,
+        "http_status": None,
+        "record_type": "NCBI Datasets/assembly",
+        "public": False,
+    }
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            report["http_status"] = response.status
+            payload = json.loads(response.read())
+        rows = payload.get("reports", []) if isinstance(payload, dict) else None
+        if not isinstance(rows, list):
+            raise ValueError("NCBI Datasets did not return an assembly report")
+        for row in rows:
+            if not isinstance(row, dict) or not re.fullmatch(pattern, str(row.get("accession", ""))):
+                continue
+            info = row.get("assembly_info")
+            if (
+                report["http_status"] == 200
+                and isinstance(info, dict)
+                and info.get("assembly_status") in ("current", "previous")
+            ):
+                return {**report, "public": True}
+        report["error"] = "No public NCBI record for the requested assembly"
+    except HTTPError as exc:
+        report.update(http_status=exc.code, error=f"HTTP {exc.code}")
+    except (OSError, http.client.HTTPException, ValueError) as exc:
+        report["error"] = str(exc)
+    return report
+
+
+def check_public_accession(accession: str, timeout: int = 15) -> dict[str, Any]:
+    portal_result = ""
+    accession_field = ""
+    requested_accession = accession.upper()
+    expected_accession = requested_accession
+    expected_version = ""
+    browser_assembly_pattern = ""
+    if re.fullmatch(r"GCA_\d+(?:\.\d+)?", expected_accession):
+        portal_result, accession_field = "assembly", "assembly_accession"
+        expected_accession, _, expected_version = expected_accession.partition(".")
+        browser_assembly_pattern = re.escape(requested_accession)
+        if not expected_version:
+            browser_assembly_pattern += r"\.\d+"
+    elif re.fullmatch(r"[EDS]RR\d+", expected_accession):
+        portal_result, accession_field = "read_run", "run_accession"
+    elif re.fullmatch(r"(?:PRJ[EDN][AB]\d+|[EDS]RP\d+)", expected_accession):
+        portal_result, accession_field = "study", "study_accession"
+    browser_accession = requested_accession if portal_result else accession
+    browser_url = ENA_ACCESSION_URL.format(accession=quote(browser_accession, safe="._"))
+    portal_url = ""
+    if portal_result:
+        fields = accession_field
+        if portal_result == "assembly":
+            fields += ",version,status"
+        portal_url = ENA_PORTAL_REPORT_URL + "?" + urlencode({
+            "accession": expected_accession,
+            "result": portal_result,
+            "fields": fields,
+            "format": "json",
+        })
     last_error = ""
+    ncbi_report = None
     for attempt in range(3):
+        # Try the Portal as the alternate route after the first Browser lookup.
+        use_portal = bool(portal_url) and attempt == 1
+        url = portal_url if use_portal else browser_url
+        request = Request(url, headers={"User-Agent": "tol-genome-note-batch/1.0"})
         try:
             with urlopen(request, timeout=timeout) as response:
                 body = response.read()
-                root = ET.fromstring(body)
-                present = any(
-                    element.attrib.get("accession", "").upper() == accession.upper()
-                    for element in root.iter()
-                )
+                if use_portal:
+                    rows = json.loads(body)
+                    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+                        raise ValueError("ENA Portal did not return a list of records")
+                    matches = [
+                        row for row in rows
+                        if str(row.get(accession_field, "")).upper() == expected_accession
+                        and (
+                            portal_result != "assembly"
+                            or (
+                                str(row.get("status", "")).lower() == "public"
+                                and (not expected_version or str(row.get("version", "")) == expected_version)
+                            )
+                        )
+                    ]
+                    present = bool(matches)
+                    record_type = "ENA Portal/" + portal_result
+                else:
+                    root = ET.fromstring(body)
+                    if browser_assembly_pattern:
+                        present = any(
+                            re.fullmatch(
+                                browser_assembly_pattern, element.get("accession", "").upper()
+                            )
+                            for element in root.iter("ASSEMBLY")
+                        )
+                    else:
+                        present = any(
+                            element.get("accession", "").upper() == requested_accession
+                            for element in root.iter()
+                        )
+                    record_type = root.tag
+                public = response.status == 200 and present
+                if not public and portal_url and attempt == 0:
+                    continue
                 return {
                     "accession": accession,
                     "url": url,
                     "http_status": response.status,
-                    "record_type": root.tag,
-                    "public": response.status == 200 and present,
+                    "record_type": record_type,
+                    "public": public,
                 }
         except HTTPError as exc:
             last_error = f"HTTP {exc.code}"
-            if 400 <= exc.code < 500:
+            if 400 <= exc.code < 500 and (use_portal or not portal_url):
                 break
-        except (URLError, TimeoutError, ET.ParseError) as exc:
+        except (OSError, http.client.HTTPException, ET.ParseError, ValueError) as exc:
             last_error = str(exc)
+        if use_portal and portal_result == "assembly":
+            ncbi_report = check_ncbi_assembly(accession, timeout)
+            if ncbi_report["public"]:
+                return ncbi_report
         if attempt < 2:
             time.sleep(0.5 * (attempt + 1))
+    if ncbi_report is not None:
+        last_error = f"ENA: {last_error}. NCBI Datasets: {ncbi_report['error']}"
     return {
         "accession": accession,
         "url": url,
@@ -1160,7 +1306,10 @@ def check_public_records(record: BenchmarkRecord) -> list[dict[str, Any]]:
         *record.run_accessions,
         *record.assembly_accessions,
     ]
-    results = [check_public_accession(accession) for accession in accessions]
+    results = []
+    for index, accession in enumerate(accessions, 1):
+        print(f"  Public accession {index}/{len(accessions)}: {accession}", flush=True)
+        results.append(check_public_accession(accession))
     failures = [item for item in results if not item["public"]]
     if failures:
         detail = ", ".join(
@@ -1231,13 +1380,13 @@ def render_benchmarking(record: BenchmarkRecord) -> str:
             else "assembly accessions "
         )
         + joined(record.assembly_accessions),
-        "ebp_subject": record.ebp_subject,
+        "ebp_subject": (
+            "The assembly" if record.ebp_standard == ULI_EBP_STANDARD else record.ebp_subject
+        ),
         "ebp_metric": record.ebp_metric,
         "ebp_standard": record.ebp_standard,
-        "ebp_exception_statement": (
-            " The contig-continuity exception is applied because ULI sequencing "
-            "is documented and the linked DNA extraction yield is "
-            f"{record.ebp_policy.dna_yield_evidence[0]['yield_ng']:g} ng, below 100 ng."
+        "ebp_standard_qualifier": (
+            " for ultra-low input sequencing"
             if record.ebp_standard == ULI_EBP_STANDARD else ""
         ),
         "kmer_subject": record.kmer_subject,

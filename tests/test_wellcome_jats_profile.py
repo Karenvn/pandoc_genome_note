@@ -36,7 +36,10 @@ HISTORICAL_PROFILE_1_4_2_PATH = (
 HISTORICAL_PROFILE_1_4_3_PATH = (
     REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.4.3.json"
 )
-PROFILE_PATH = REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.4.5.json"
+HISTORICAL_PROFILE_1_4_5_PATH = (
+    REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.4.5.json"
+)
+PROFILE_PATH = REPO_ROOT / "profiles" / "wellcome-genome-notes" / "1.4.8.json"
 FIXTURE_PATH = (
     REPO_ROOT
     / "tests"
@@ -65,6 +68,9 @@ class ProfileValidationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.profile = json.loads(PROFILE_PATH.read_text(encoding="utf-8"))
+        cls.historical_profile_1_4_5 = json.loads(
+            HISTORICAL_PROFILE_1_4_5_PATH.read_text(encoding="utf-8")
+        )
         cls.legacy_profile = json.loads(LEGACY_PROFILE_PATH.read_text(encoding="utf-8"))
         cls.historical_profile = json.loads(
             HISTORICAL_PROFILE_PATH.read_text(encoding="utf-8")
@@ -172,7 +178,7 @@ class ProfileValidationTests(unittest.TestCase):
             text=True,
         )
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
-        self.assertIn("v1.4.5", completed.stdout)
+        self.assertIn("v1.4.8", completed.stdout)
 
     def test_validator_default_uses_current_profile(self) -> None:
         self.assertEqual(validator.parse_args([]).profile, PROFILE_PATH)
@@ -403,6 +409,51 @@ Example body.
         )
         self.assertIn("profile-credit-markup", self.error_codes(broken))
 
+    def test_every_affiliation_requires_a_nonblank_city(self) -> None:
+        prior_profile = json.loads(PROFILE_PATH.with_name("1.4.6.json").read_text())
+        for city in ("", "<city/>", "<city>   </city>"):
+            with self.subTest(city=city):
+                extra_affiliation = (
+                    '<aff id="a2"><institution>Another Institute</institution>'
+                    f'{city}<country country="DE"/></aff>'
+                )
+                xml = self.valid_xml.replace("</aff>", f"</aff>{extra_affiliation}", 1)
+                errors = [
+                    finding for finding in self.findings_for(xml) if finding.severity == "ERROR"
+                ]
+                self.assertEqual(
+                    [finding.code for finding in errors],
+                    ["profile-affiliation-city-missing"],
+                )
+                self.assertIn("'a2'", errors[0].message)
+                self.assertEqual(self.error_codes(xml, prior_profile), set())
+
+    def test_main_article_with_a_named_author_requires_an_affiliation(self) -> None:
+        xml = re.sub(r"<aff\b.*?</aff>", "", self.valid_xml, count=1, flags=re.S)
+        self.assertIn("profile-affiliation-missing", self.error_codes(xml))
+
+    def test_collective_only_article_may_omit_affiliations(self) -> None:
+        xml = re.sub(
+            r'<contrib contrib-type="author">\s*<name>.*?</contrib>',
+            "",
+            self.collective_correspondence_xml(),
+            count=1,
+            flags=re.S,
+        )
+        without_affiliations = re.sub(
+            r"<aff\b.*?</aff>", "", xml, count=1, flags=re.S
+        )
+        self.assertEqual(self.error_codes(without_affiliations), set())
+        previous_profile = json.loads(PROFILE_PATH.with_name("1.4.7.json").read_text())
+        self.assertEqual(
+            self.error_codes(without_affiliations, previous_profile),
+            {"profile-affiliation-missing"},
+        )
+        self.assertEqual(
+            self.error_codes(xml.replace("<city>Hinxton</city>", "")),
+            {"profile-affiliation-city-missing"},
+        )
+
     def test_every_affiliation_requires_a_country_code(self) -> None:
         broken = self.valid_xml.replace('<country country="GB"/>', "", 1)
         self.assertIn(
@@ -418,12 +469,91 @@ Example body.
             "of the manuscript.</italic></funding-statement>"
             "</funding-group>"
         )
-        xml_text = self.valid_xml.replace(
-            "      <custom-meta-group>", f"      {funding}\n      <custom-meta-group>", 1
+        xml_text = self.with_funding(funding)
+        self.assertEqual(self.error_codes(xml_text), set())
+
+    def with_funding(self, funding: str) -> str:
+        return re.sub(
+            r"<funding-group>.*?</funding-group>",
+            lambda _: funding,
+            self.valid_xml,
+            count=1,
+            flags=re.S,
         )
+
+    def test_plain_role_statement_is_rejected(self) -> None:
+        broken = self.valid_xml.replace("<italic>", "").replace("</italic>", "")
+        self.assertIn("profile-funding-role-formatting", self.error_codes(broken))
         self.assertNotIn(
-            "profile-funding-statement-formatting", self.error_codes(xml_text)
+            "profile-funding-role-formatting",
+            self.error_codes(broken, self.historical_profile_1_4_5),
         )
+
+    def test_combined_grant_and_role_statement_is_rejected(self) -> None:
+        broken = self.with_funding(
+            "<funding-group><funding-statement>Supported by grant ABC-123. "
+            f"{validator.STANDARD_FUNDER_ROLE_STATEMENT}"
+            "</funding-statement></funding-group>"
+        )
+        self.assertIn("profile-funding-role-separate", self.error_codes(broken))
+
+    def test_role_statement_must_follow_grant_narrative(self) -> None:
+        broken = self.with_funding(
+            "<funding-group><funding-statement><italic>"
+            f"{validator.STANDARD_FUNDER_ROLE_STATEMENT}"
+            "</italic></funding-statement>"
+            "<funding-statement>Supported by grant ABC-123.</funding-statement>"
+            "</funding-group>"
+        )
+        self.assertIn("profile-funding-statement-order", self.error_codes(broken))
+
+    def test_no_role_statement_is_accepted_when_not_applicable(self) -> None:
+        xml_text = self.with_funding(
+            "<funding-group><funding-statement>Supported by grant ABC-123."
+            "</funding-statement></funding-group>"
+        )
+        self.assertEqual(self.error_codes(xml_text), set())
+
+    def test_duplicate_grant_statements_are_rejected(self) -> None:
+        broken = self.with_funding(
+            "<funding-group>"
+            "<funding-statement>Supported by grant ABC-123.</funding-statement>"
+            "<funding-statement>Supported by grant XYZ-456.</funding-statement>"
+            "</funding-group>"
+        )
+        self.assertIn("profile-funding-statement-missing-grants", self.error_codes(broken))
+
+    def test_missing_funding_statement_is_rejected(self) -> None:
+        self.assertIn(
+            "profile-funding-statement-count", self.error_codes(self.with_funding(""))
+        )
+
+    def test_funder_role_sentence_alone_is_rejected(self) -> None:
+        for narrative in ("", validator.STANDARD_FUNDER_ROLE_STATEMENT):
+            with self.subTest(narrative=narrative):
+                broken = self.with_funding(
+                    f"<funding-group><funding-statement>{narrative}"
+                    "</funding-statement></funding-group>"
+                )
+                self.assertIn(
+                    "profile-funding-statement-missing-grants", self.error_codes(broken)
+                )
+
+    def test_every_structured_award_must_appear_in_grant_text(self) -> None:
+        broken = self.valid_xml.replace(
+            "<award-id>ABC-123</award-id>",
+            "<award-id>ABC-123</award-id><award-id>XYZ-456</award-id>",
+            1,
+        )
+        self.assertIn("profile-funding-award-missing", self.error_codes(broken))
+        repaired = broken.replace(
+            "grant ABC-123.", "grants ABC-123 and XYZ-456.", 1
+        )
+        self.assertEqual(self.error_codes(repaired), set())
+
+    def test_award_id_must_not_only_match_part_of_another_id(self) -> None:
+        broken = self.valid_xml.replace("grant ABC-123.", "grant ABC-1234.", 1)
+        self.assertIn("profile-funding-award-missing", self.error_codes(broken))
 
     def test_italic_in_author_funding_statement_is_rejected(self) -> None:
         funding = (
@@ -431,9 +561,7 @@ Example body.
             "<italic>Project Example</italic> (ABC-123)."
             "</funding-statement></funding-group>"
         )
-        broken = self.valid_xml.replace(
-            "      <custom-meta-group>", f"      {funding}\n      <custom-meta-group>", 1
-        )
+        broken = self.with_funding(funding)
         self.assertIn(
             "profile-funding-statement-formatting", self.error_codes(broken)
         )
@@ -445,9 +573,7 @@ Example body.
             "doi: 10.1234/example</ext-link>)."
             "</funding-statement></funding-group>"
         )
-        broken = self.valid_xml.replace(
-            "      <custom-meta-group>", f"      {funding}\n      <custom-meta-group>", 1
-        )
+        broken = self.with_funding(funding)
         self.assertIn(
             "profile-funding-statement-formatting", self.error_codes(broken)
         )

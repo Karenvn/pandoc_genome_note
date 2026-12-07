@@ -53,6 +53,11 @@ bin/gn-jats-validate ilActPoly1.xml Species_name.zip --json-out preflight.json
 
 ## Filter order
 
+All four export wrappers first apply `strip_sample_editorial_comments.lua`.
+HTML comments headed `Additional sample and collection information` remain in
+the source Markdown for editorial review and are removed before PDF, DOCX or
+submission XML conversion. The source manuscript is not modified.
+
 The filters must be applied in the given order to render correct JATS-XML.
 
 **JATS pipeline:**
@@ -70,7 +75,7 @@ The filters must be applied in the given order to render correct JATS-XML.
    profile; `gn-jats` stops with a non-zero status if this preflight fails.
 
 The current publisher-specific contract is
-`profiles/wellcome-genome-notes/1.4.5.json`. Its provenance and human-readable
+`profiles/wellcome-genome-notes/1.4.8.json`. Its provenance and human-readable
 rule register are in `profiles/wellcome-genome-notes/RULES.md`. This profile is
 an additional check and does not replace ordinary JATS DTD validation.
 
@@ -96,6 +101,24 @@ python3 -m unittest discover -v
 **PDF pipeline:** `pandoc-crossref` → `--citeproc` → XeLaTeX.
 
 
+
+## Grant statements
+
+Supply the full grant narrative in the Markdown `funding_statement` metadata,
+including every award listed under `funder`. Following the publisher's
+`NewTemplate.xml`, the JATS template emits a plain-text `<funding-statement>`
+for that narrative, followed by a separate `<funding-statement><italic>...`
+for the standard funder-role sentence. The publisher explicitly says not to
+append the role sentence to the grant narrative. Keep the italic wrapper on
+the separate role sentence; removing it preceded the November import errors.
+
+Profile 1.4.6 rejects missing or empty grant narratives, combined grant and role
+statements, a plain or misplaced separate role sentence, duplicate grant
+narratives, and structured award IDs absent from the narrative. The role sentence
+is optional when inapplicable, as stated in the publisher's example. These
+checks also run immediately before upload. Previously submitted XML, ZIPs and
+receipts remain historical evidence; a correction requires the journal's
+production process rather than another new-article API submission.
 
 ## Figure-caption authoring
 
@@ -202,13 +225,15 @@ gateway_area = "Project Psyche"
 As a local pre-submission source requirement, every personal contributor in
 the Markdown `author:` and `last-author:` metadata must have a non-empty,
 plausible email address. Addresses containing spaces or line breaks are
-rejected. Entries under `collab:` are collective authors and require an email only
-when designated as corresponding. `gn-batch` applies this check in dry runs before JATS conversion and ZIP
+rejected. Add `- collab: Collective Name` to the ordered `author:` list to place a
+collective at a specific point in the byline. The top-level `collab:` list follows
+`author:`. A collective in either location requires an email only when designated
+as corresponding. `gn-batch` applies this check in dry runs before JATS conversion and ZIP
 packaging; it is separate from the unchanged shared submitter email configured
 for WOR authentication.
 
-At least one personal author in `author:` or `last-author:`, or collective
-author in `collab:`, must be explicitly designated as a corresponding author. Use the quoted string
+At least one author must be explicitly designated as a corresponding author.
+Use the quoted string
 `corresp: 'yes'` on that author's entry, alongside their email:
 
 ```yaml
@@ -228,19 +253,23 @@ collab:
     corresp: 'yes'
 ```
 
-For collective authors, unquoted YAML `corresp: yes` / `no` (booleans) are
-also accepted and normalized to JATS `yes` / `no`.
+For entries in the top-level `collab:` list, unquoted YAML `corresp: yes` /
+`no` (booleans) are also accepted and normalized to JATS `yes` / `no`.
 
 Multiple corresponding authors are allowed. Each must have a non-empty personal
 or collective name and a plausible email. An email alone or the shared API
 submitter does not satisfy the requirement. Omit `corresp` for other authors or
 use `corresp: 'no'`; other values are rejected. `gn-batch` stops before public
-accession checks or packaging when this source requirement fails. Profile 1.4.5
+accession checks or packaging when this source requirement fails. The profile
 also accepts either a personal or collective main-article author with
-`corresp="yes"` and a plausible direct email in the generated XML. Immediately
-before every upload, including `--resubmit`, the workflow revalidates the current
-XML and ZIP and checks that the packaged XML matches. A previously passing
-report cannot bypass these checks.
+`corresp="yes"` and a plausible direct email in the generated XML.
+
+Set a nonblank `city:` in every entry in the manuscript's `affiliation:` metadata.
+Profile 1.4.8 permits a collective-only byline with no affiliations and requires
+a populated `<city>` for every affiliation supplied.
+Immediately before every upload, including `--resubmit`, the workflow revalidates
+the current XML and ZIP and checks that the packaged XML matches. A previously
+passing report cannot bypass these checks.
 
 Keep one gateway area per batch. The generated JATS retains
 `gateway=treeoflife` and adds the comment e.g. `<!-- Gateway area: Project Psyche -->` beside that metadata for internal use by the journal. Generation fails if the batch setting is absent, empty, unsafe for an XML comment, or missing from the final JATS.
@@ -253,17 +282,22 @@ more haplotype assemblies, the *k*-mer check requires
 `combined_kmer_completeness`; it never substitutes either haplotype's
 individual value. Single and haploid assemblies use their reported primary
 assembly value. This gate is identical for plants and other taxa.
+If an ENA assembly lookup errors, the script can verify the same accession and
+version through NCBI Datasets.
 
-The benchmark is selected by the workflow, not by the context's saved
-`ebp_reference_standard` or an `ebp_standard` override. Those values are retained
-as ignored inputs in the evidence. The only automatic relaxation is from
-`6.C.Q40` to `5.C.Q40` when contig continuity is the failing EBP component and
-both ULI sequencing and a linked, positive DNA extraction yield **strictly
-below 100 ng** are documented. Exactly 100 ng does not qualify. An assembly
-that meets `6.C.Q40` does not need yield evidence. All other checks still apply.
+The workflow selects the benchmark and records saved `ebp_reference_standard`
+values and `ebp_standard` overrides as ignored inputs. Bryophyta,
+Marchantiophyta and Anthocerotophyta use `5.C.Q40` whenever the PacBio metadata
+document ULI sequencing. This selection is independent of extraction yield and
+the observed EBP metric. For other taxa, the workflow selects `5.C.Q40` only
+when contig continuity is the failing EBP component and both ULI sequencing
+and a linked, positive DNA extraction yield **strictly below 100 ng** are
+documented. Exactly 100 ng does not qualify for this exception. All other
+benchmarking checks apply.
 
-The supported yield field is `extraction_container_yield_ng`, either at the
-context level or within `pacbio_library_workflows`. It must have an
+For the yield-based exception, the supported field is
+`extraction_container_yield_ng`, either at the context level or within
+`pacbio_library_workflows`. It must have an
 `extraction_uid` or `extraction_name` matching the PacBio extraction links
 (`pacbio_portal_extraction_*`, the `portal_extraction_*` values in
 `seq_data.PacBio`, and any per-library workflows). Every available PacBio
@@ -281,31 +315,34 @@ of `uli` is insufficient. This is a conservative local rule using linked
 extraction yield as evidence; it does not prove the maximum biological DNA
 availability of the species. See [EBP standards, section 1(2)](https://www.earthbiogenome.org/report-on-assembly-standards).
 
-If the exception is needed and yield evidence is missing, automated submission
-is blocked. Supply the supported extraction metadata only when its provenance
-is established; a lower benchmark in `benchmarking.toml` cannot bypass this.
+When the yield-based exception is needed, missing yield evidence blocks
+automated submission. Supply the supported extraction metadata only when its
+provenance is established.
 The evidence JSON records the policy version, default and selected benchmarks,
 ULI metadata, yield source and extraction identifiers, and the decision reason.
 Metric failures also produce evidence JSON before any network validation or
-package generation. A passing automated report explains any ULI exception.
+package generation. A passing report identifies `5.C.Q40` as the reference
+standard for ultra-low input sequencing. The decision evidence records the
+eligibility details.
 
-Plantae
-contexts use total complete BUSCOs (`C > 90%`) because expected
-polyploid duplication makes the single-copy component unsuitable as a general
-plant gate. Other contexts retain the complete-and-single-copy threshold
-`S > 90%`. Plantae is recognised from the required context JSON field
-`kingdom_taxid`, using NCBI taxid 33090. A missing or non-numeric value stops
-generation. For a phased assembly, the reference is resolved by matching
+All Plantae, including mosses, liverworts and hornworts, use total BUSCO
+completeness (`C > 90%`) by default. Other taxa use `S > 90%`. Plantae is
+recognised from `kingdom_taxid` 33090. A missing or non-numeric kingdom taxid
+stops generation. Mosses and liverworts require `viridiplantae_odb12` for the
+proposed reference assembly. The workflow identifies these divisions from the
+NCBI lineage or the context's `bryophyte_division` field. Hornworts use their
+selected lineage dataset.
+For a phased assembly, the reference is resolved by matching
 `assembly_name` to exactly one haplotype assembly name; generation stops if
 the mapping is absent or ambiguous.
 BUSCO `C`, `S`, and `D` are all reported, but `D` has no independent pass/fail
 threshold. The other haplotype's BUSCO result does not affect the decision.
 For all taxa, the BUSCO paragraph and JSON evidence also report the lineage
 dataset (including its OrthoDB release) and BUSCO software version recorded in
-the context JSON for the reference assembly. Missing values are printed as
-`not reported` and do not affect scoring. When overriding BUSCO scores with
-`[[benchmarking.busco]]`, also provide the `lineage` and `version` for that
-assessment.
+the context JSON for the reference assembly. Missing optional provenance is
+printed as `not reported`. When overriding BUSCO scores with
+`[[benchmarking.busco]]`, provide the `lineage` and `version` for that assessment.
+The same required lineage applies to moss and liverwort score overrides.
 The script stops the entire batch before submission if any note fails
 preparation or validation.
 The EBP sentence is assembly-aware: phased records say `Haplotype 1`, while

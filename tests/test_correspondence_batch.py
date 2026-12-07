@@ -107,6 +107,41 @@ collab:
             )
         )
 
+    def test_ordered_collective_without_email_is_allowed(self) -> None:
+        markdown = self.source(
+            """author:
+  - collab: oreina (Papillons de France)
+  - given-names: Ada
+    surname: Example
+    email: ada@example.org
+    corresp: 'yes'
+"""
+        )
+        batch.validate_personal_author_emails(markdown)
+        batch.validate_corresponding_author(markdown)
+
+    def test_ordered_collective_can_supply_correspondence(self) -> None:
+        markdown = self.source(
+            """author:
+  - collab: Example Collective
+    email: collective@example.org
+    corresp: 'yes'
+"""
+        )
+        batch.validate_personal_author_emails(markdown)
+        batch.validate_corresponding_author(markdown)
+
+    def test_ordered_collective_correspondent_requires_name_and_email(self) -> None:
+        for entry, message in (
+            ("collab: ''\n    email: collective@example.org", "no collective name"),
+            ("collab: Example Collective", "plausible email"),
+            ("collab: Example Collective\n    email: invalid", "plausible email"),
+        ):
+            with self.subTest(entry=entry):
+                markdown = self.source(f"author:\n  - {entry}\n    corresp: 'yes'\n")
+                with self.assertRaisesRegex(batch.WorkflowError, message):
+                    batch.validate_corresponding_author(markdown)
+
     def test_missing_or_explicit_no_correspondence_is_rejected(self) -> None:
         for marker in ("", "    corresp: 'no'\n"):
             with self.subTest(marker=marker):
@@ -274,6 +309,20 @@ collab:
         self.assertFalse((self.root / "receipts").exists())
         self.assertFalse(json.loads(prepared.preflight_json.read_text())["passed"])
         self.assertTrue((self.root / "pre-submit-preflight.log").is_file())
+
+    def test_submit_blocks_missing_city_despite_old_passing_report(self) -> None:
+        article = FIXTURE.read_text(encoding="utf-8").replace("<city>Hinxton</city>", "")
+        prepared = self.prepared(article)
+        with patch.object(batch, "post_file") as post:
+            with self.assertRaises(batch.WorkflowError):
+                batch.submit_note(prepared, "example-batch", self.config(), "secret")
+        post.assert_not_called()
+        self.assertFalse((self.root / "receipts").exists())
+        report = json.loads(prepared.preflight_json.read_text())
+        self.assertFalse(report["passed"])
+        self.assertIn(
+            "profile-affiliation-city-missing", {finding["code"] for finding in report["findings"]}
+        )
 
     def test_submit_rejects_stale_zip_when_sidecar_xml_is_corrected(self) -> None:
         current = FIXTURE.read_text(encoding="utf-8")

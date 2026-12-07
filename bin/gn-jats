@@ -47,6 +47,7 @@ trap 'rm -f "$intermediate"' EXIT
   cd "$input_dir"
   pandoc "$input_file" \
     --wrap=none \
+    --lua-filter "$FILTERS/strip_sample_editorial_comments.lua" \
     --lua-filter "$FILTERS/normalize_pandoc_inputs.lua" \
     --filter pandoc-crossref \
     --filter "$FILTERS/fix-figtbl-xref.py" \

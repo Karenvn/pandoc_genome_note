@@ -880,7 +880,7 @@ txt = re.sub(r'<xref([^>]*)\s+alt="[^"]+"', r'<xref\1', txt)
 
 
 
-# 9) Fix the funding statement <p> issue
+# 9) Unwrap the grant paragraph; retain the separate italic funder-role statement.
 
 txt = re.sub(
     r'<funding-statement>\s*<p>(.*?)</p>\s*</funding-statement>',

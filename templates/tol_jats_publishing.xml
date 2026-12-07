@@ -36,10 +36,14 @@
 $for(author)$
 <contrib contrib-type="author" $if(author.corresp)$corresp="$author.corresp$"
 $endif$>
+$if(author.collab)$
+<collab>$author.collab$</collab>
+$else$
 <name>
 <surname>$author.surname$</surname>
 <given-names>$author.given-names$</given-names>
 </name>
+$endif$
 $if(author.email)$
 <email>$author.email$</email>
 $endif$
@@ -166,6 +170,7 @@ $body$
 						<label>1</label>
 						<institution>Wellcome Sanger Institute</institution>
 						<city>Hinxton</city>
+						<state>England</state>
 						<country country="GB"/>
 					</aff>		
 			</contrib-group>

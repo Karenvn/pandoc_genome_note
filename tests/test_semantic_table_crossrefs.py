@@ -4,8 +4,10 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
 
@@ -13,6 +15,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 NORMALIZER = REPO_ROOT / "filters" / "normalize_pandoc_inputs.lua"
 XREF_FILTER = REPO_ROOT / "filters" / "fix-figtbl-xref.py"
 POSTPROCESSOR = REPO_ROOT / "filters" / "postprocess-jats.py"
+SAMPLE_COMMENT_FILTER = REPO_ROOT / "filters" / "strip_sample_editorial_comments.lua"
 HAS_PANDOC_PIPELINE = bool(shutil.which("pandoc") and shutil.which("pandoc-crossref"))
 
 
@@ -22,6 +25,8 @@ def _run_pipeline(markdown: str) -> tuple[str, str]:
             "pandoc",
             "--from=markdown",
             "--wrap=none",
+            "--lua-filter",
+            str(SAMPLE_COMMENT_FILTER),
             "--lua-filter",
             str(NORMALIZER),
             "--filter",
@@ -152,6 +157,87 @@ class SemanticTableCrossReferenceTests(unittest.TestCase):
         self.assertIn("legacy table identifier 'tbl:table1'", stderr)
         self.assertIn('<table-wrap id="T1"', output)
         self.assertIn('<xref ref-type="table" rid="T1">1</xref>', output)
+
+
+@unittest.skipUnless(HAS_PANDOC_PIPELINE, "Pandoc and pandoc-crossref are required")
+class SampleEditorialCommentTests(unittest.TestCase):
+    source = (
+        "## Sample acquisition\n\n"
+        "Approved collection prose remains unchanged.\n\n"
+        "<!--\nAdditional sample and collection information\n"
+        "EditorialOnlyMarker: SAMETEST123; NOT COLLECTED; FluidX tube.\n"
+        "Source: https://example.org/sample; retrieved 2026-11-13.\n"
+        "-->\n\n"
+        "## Sequencing\n\n"
+        "Approved sequencing prose remains unchanged.\n\n"
+        + _table("tbl:specimen-sequencing", "Approved specimen caption")
+    )
+
+    def assert_publication_text(self, text: str) -> None:
+        for private in ("Additional sample and collection information", "EditorialOnlyMarker",
+                        "SAMETEST123", "NOT COLLECTED", "FluidX tube", "example.org/sample"):
+            self.assertNotIn(private, text)
+        self.assertIn("Approved collection prose remains unchanged.", text)
+        self.assertIn("Approved sequencing prose remains unchanged.", text)
+        self.assertIn("Approved specimen caption", text)
+
+    def test_jats_output_excludes_editorial_source_records(self) -> None:
+        xml, _ = _run_pipeline(self.source)
+        self.assert_publication_text(xml)
+        ET.fromstring(f'<root xmlns:xlink="http://www.w3.org/1999/xlink">{xml}</root>')
+
+    def test_both_docx_wrappers_exclude_editorial_records_and_preserve_markdown(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "sample.md"
+            source.write_text(self.source, encoding="utf-8")
+            for wrapper in ("gn-docx-review", "gn-docx-sub"):
+                with self.subTest(wrapper=wrapper):
+                    output = Path(directory) / f"{wrapper}.docx"
+                    subprocess.run([str(REPO_ROOT / "bin" / wrapper), str(source), str(output)],
+                                   capture_output=True, text=True, check=True)
+                    with zipfile.ZipFile(output) as package:
+                        document = package.read("word/document.xml").decode("utf-8")
+                        self.assert_publication_text("".join(ET.fromstring(document).itertext()))
+                        for name in package.namelist():
+                            if name.endswith(".xml"):
+                                self.assertNotIn(b"EditorialOnlyMarker", package.read(name))
+            self.assertEqual(source.read_text(encoding="utf-8"), self.source)
+
+    def test_html_and_pdf_intermediate_exclude_editorial_records(self) -> None:
+        for output_format in ("html", "latex"):
+            with self.subTest(output_format=output_format):
+                result = subprocess.run(
+                    ["pandoc", "--from=markdown", f"--to={output_format}", "--wrap=none",
+                     "--lua-filter", str(SAMPLE_COMMENT_FILTER)],
+                    input=self.source, capture_output=True, text=True, check=True,
+                )
+                self.assert_publication_text(result.stdout)
+
+    def test_inline_and_adjacent_html_are_preserved(self) -> None:
+        source = (
+            "Before <!-- Additional sample and collection information\n"
+            "EditorialOnlyMarker --> after.\n\n"
+            "<div>Visible HTML <!-- Additional sample and collection information\n"
+            "EditorialOnlyMarker --></div>\n\n<!-- Keep unrelated comment -->\n"
+        )
+        result = subprocess.run(
+            ["pandoc", "--from=markdown", "--to=html", "--wrap=none",
+             "--lua-filter", str(SAMPLE_COMMENT_FILTER)],
+            input=source, capture_output=True, text=True, check=True,
+        )
+        self.assertNotIn("EditorialOnlyMarker", result.stdout)
+        self.assertIn("Before", result.stdout)
+        self.assertIn("after.", result.stdout)
+        self.assertIn("Visible HTML", result.stdout)
+        self.assertIn("<!-- Keep unrelated comment -->", result.stdout)
+
+    def test_all_export_wrappers_strip_comments_before_other_filters(self) -> None:
+        for wrapper in ("gn-docx-review", "gn-docx-sub", "gn-pdf", "gn-jats"):
+            with self.subTest(wrapper=wrapper):
+                command = (REPO_ROOT / "bin" / wrapper).read_text(encoding="utf-8")
+                first_filter = re.search(r"--(?:lua-)?filter\s+([^\n]+)", command)
+                self.assertIsNotNone(first_filter)
+                self.assertIn(SAMPLE_COMMENT_FILTER.name, first_filter.group(1))
 
 
 if __name__ == "__main__":

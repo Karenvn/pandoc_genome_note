@@ -25,6 +25,7 @@ esac
 (
   cd "$input_dir"
   pandoc "$input_file" \
+    --lua-filter "$REPO_ROOT/filters/strip_sample_editorial_comments.lua" \
     --to pdf \
     --template "$TEMPLATES/tol-eisvogel.latex" \
     --lua-filter "$REPO_ROOT/filters/set_table_widths_pdf.lua" \

@@ -1029,16 +1029,14 @@ $endif$
 % ===== authors + affiliations =====================================
 \begingroup\normalsize
 $for(author)$%
-{$author.given-names$ $author.surname$}%
+{$if(author.collab)$$author.collab$$else$$author.given-names$ $author.surname$$endif$}%
 $if(author.affiliation)$\textsuperscript{$for(author.affiliation)$$author.affiliation$$sep$, $endfor$}$endif$%
 $if(author.corresp)$\textsuperscript{†}$endif$%
 $if(author.roles)$\\[-0.2em]
   {\footnotesize $for(author.roles)$$author.roles.credit$$sep$; $endfor$}%
-$else$
-  $if(author.role)$\\[-0.2em]
+$else$$if(author.role)$\\[-0.2em]
     {\footnotesize $for(author.role)$$author.role$$sep$; $endfor$}%
-  $endif$
-$endif$%
+$endif$$endif$%
 $sep$\\[2pt]%
 $endfor$
 $if(collab)$
